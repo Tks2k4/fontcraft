@@ -30,7 +30,7 @@ pub enum Request {
     /// Show the window.
     Show,
     /// Quit the app.
-    #[cfg_attr(not(windows), expect(dead_code, reason = "asked by the tray's menu, on Windows only"))]
+    #[cfg_attr(not(any(windows, test)), expect(dead_code, reason = "asked by the tray's menu, on Windows only"))]
     Quit,
 }
 
