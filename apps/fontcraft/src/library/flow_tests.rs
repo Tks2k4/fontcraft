@@ -7898,7 +7898,98 @@ fn the_line_under_the_details_pane_s_name_is_one_row_whatever_the_designer_s_nam
             _ => None,
         })
         .collect();
-    assert_eq!(rows, [1], "the line is cut, not wrapped: {:?}", seen(&fx));
+    assert_eq!(rows, [1], "a line break in the name breaks no line: {:?}", seen(&fx));
+}
+
+#[test]
+fn the_line_under_the_details_pane_s_name_wraps_in_a_narrow_pane_and_a_name_without_end_keeps_the_tabs_in_it() {
+    let (fonts, ledger) = (temp_folder("header-wrap"), temp_folder("header-wrap-ledger"));
+    let short = "Tim Holloway (Arabic) and Robert Slimbach (Latin)";
+    let endless = "Everyone who drew a glyph ".repeat(200);
+    std::fs::write(fonts.0.join("Short.ttf"), named_by("Short", short)).expect("a font is written");
+    std::fs::write(fonts.0.join("Endless.ttf"), named_by("Endless", &endless)).expect("a font is written");
+    let prefs = settings();
+    prefs.lock().update(|prefs| {
+        prefs.details.tab = DetailsTab::Styles;
+        prefs.details.width = Some(1.0);
+    });
+    let (mut fx, shared) = open_library_with(&fonts, &ledger, &Arc::new(Fake::default()), Vec::new(), prefs);
+    for (name, whole) in [("Short", Some(short)), ("Endless", None)] {
+        {
+            let mut held = shared.borrow_mut();
+            let library = held.as_mut().expect("open");
+            library.selection = Selection::single(family(library, name));
+        }
+        fx.settle();
+        fx.settle();
+        let pane = fx.by_label("Details").expect("the pane shows").rect;
+        let lines: Vec<(String, usize, Rect)> = fx
+            .frame_shapes()
+            .into_iter()
+            .filter_map(|shape| match shape {
+                craft::egui::Shape::Text(text) if pane.contains(text.pos) && text.galley.job.text.starts_with("1 style") => {
+                    Some((text.galley.job.text.clone(), text.galley.rows.len(), text.visual_bounding_rect()))
+                }
+                _ => None,
+            })
+            .collect();
+        let [(text, rows, rect)] = &lines[..] else { panic!("{name}: one line under the name: {lines:?}") };
+        assert!(*rows > 1 && pane.contains_rect(*rect), "{name}: it wraps inside the pane {pane:?}: {lines:?}");
+        assert!(whole.is_none_or(|whole| text.ends_with(whole)), "{name}: the designer shows whole: {text:?}");
+        let tabs = fx.by_label("Styles").expect("the tabs show").rect;
+        assert!(tabs.bottom() < pane.center().y, "{name}: the tabs stay near the top of {pane:?}: {tabs:?}");
+    }
+}
+
+#[test]
+fn a_style_picked_in_the_features_tab_keeps_the_list_on_screen_while_it_is_read() {
+    let (fonts, ledger) = (temp_folder("features-steady"), temp_folder("features-steady-ledger"));
+    std::fs::write(fonts.0.join("Ubuntu-Black.ttf"), reweighed(UBUNTU_LIGHT, "Light", "Black", 900)).expect("a font is written");
+    let prefs = settings();
+    prefs.lock().update(|prefs| prefs.details.tab = DetailsTab::Features);
+    let (mut fx, shared) = open_library_with(&fonts, &ledger, &Arc::new(Fake::default()), Vec::new(), prefs);
+    let styles = {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        let ubuntu = family(library, "Ubuntu");
+        library.selection = Selection::single(ubuntu.clone());
+        let snapshot = &library.snapshot;
+        let family = snapshot.family(&ubuntu).expect("listed");
+        snapshot.faces_of(family).iter().map(|face| (face.id, face.style.to_string())).collect::<Vec<_>>()
+    };
+    assert_eq!(styles.len(), 2, "the two files are styles of one family: {styles:?}");
+    fx.room(vec2(1280.0, 1800.0));
+    settle_until(&mut fx, |fx| style_select(fx).is_some() && on_screen(fx, "Fractions"));
+    let select = style_select(&fx).expect("the style picker");
+    let held = || shared.borrow().as_ref().expect("open").details.preview.face;
+    let (id, other) = styles.iter().find(|(_, style)| text_in(&fx, "Style", style).is_none()).expect("another style");
+    let hold = |on| shared.borrow().as_ref().expect("open").facts.hold_loading(*id, on);
+    hold(true);
+    fx.click(&select).settle();
+    let option = fx.by_label(other).unwrap_or_else(|| panic!("{other} is on offer: {:?}", seen(&fx)));
+    fx.click(&option).settle();
+    assert_eq!(held(), Some(*id), "the style is picked");
+    assert!(text_in(&fx, "Style", other).is_some(), "and the control names it: {:?}", seen(&fx));
+    assert!(on_screen(&fx, "Fractions"), "the list stays while the style is read: {:?}", seen(&fx));
+    hold(false);
+    settle_until(&mut fx, |fx| on_screen(fx, "Fractions"));
+}
+
+#[test]
+fn the_glyphs_search_says_its_whole_hint_in_a_tooltip() {
+    let (fonts, ledger) = (temp_folder("glyphs-hint"), temp_folder("glyphs-hint-ledger"));
+    let prefs = settings();
+    prefs.lock().update(|prefs| prefs.details.tab = DetailsTab::Glyphs);
+    let (mut fx, shared) = open_library_with(&fonts, &ledger, &Arc::new(Fake::default()), Vec::new(), prefs);
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Hack"));
+    }
+    fx.advance(1.0);
+    settle_until(&mut fx, |fx| fx.by_label("Find a glyph").is_some());
+    let at = fx.by_label("Find a glyph").expect("the field").rect.center();
+    assert_eq!(tips_at(&mut fx, at), ["Character, U+0026 or name"]);
 }
 
 #[test]
@@ -10482,8 +10573,13 @@ const LONG_NAME: &str = "Hack Extraordinarily Long Family Name For Narrow Lists"
 
 /// Hack under the family name `name`, in a name table of its own: a family of its own.
 fn named(name: &str) -> Vec<u8> {
+    named_by(name, "")
+}
+
+/// [`named`] with the designer's name `designer`.
+fn named_by(name: &str, designer: &str) -> Vec<u8> {
     let postscript = name.replace(' ', "");
-    let names = [(1u16, name), (2, "Regular"), (4, name), (6, &*postscript)];
+    let names = [(1u16, name), (2, "Regular"), (4, name), (6, &*postscript), (9, designer)];
     let mut records = [0u16, names.len() as u16, 6 + 12 * names.len() as u16].map(u16::to_be_bytes).concat();
     let mut text = Vec::new();
     for (id, words) in names {

@@ -20,12 +20,13 @@ use craft::ui::contract::{
 use craft::ui::display::{Badge, BadgeShape, Shade, Text};
 use craft::ui::layout_components::Row;
 use craft::ui::list::{List, ListRow, ToggleCell, ToggleState};
+use craft::ui::primitives::ContentPainterCx;
 use craft::ui::runtime::env::{Env, Label};
 use craft::ui::style::{Span, TypeRole};
-use craft_font_library::{FaceRecord, Family, FamilyKey, Snapshot};
+use craft_font_library::{FaceId, FaceRecord, Family, FamilyKey, Snapshot};
 
 use super::panel::{self, Choice, Drawn, Lines, Look};
-use crate::library::faces::sample_face;
+use crate::library::faces::{Shown, sample_face};
 use crate::library::facts_cache::Facts;
 use crate::library::feature_about;
 use crate::library::features_ui::{self, Entry as Feature, Group, SampleFaces};
@@ -67,10 +68,22 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     let face = super::shown_face(&faces, default, preview);
     // The list is the shown style's.
     preview.face.get_or_insert(face.id);
+    // While a style just picked is read, the style before stays, so the tab doesn't empty for a moment.
+    let last_id = Id::unique("library-features-style");
+    let last = ui.data(|data| data.get_temp::<FaceId>(last_id)).and_then(|id| faces.iter().copied().find(|face| face.id == id));
+    let env = Env::of(ui);
+    let painter = ContentPainterCx::new(ui.painter().clone(), &env, env.ink);
+    let loading = |face: &FaceRecord| {
+        matches!(library.facts.get(&snapshot, face), Facts::Loading) || matches!(library.faces.shown(&painter, &snapshot, face, ""), Shown::Loading)
+    };
+    let face = last.filter(|last| last.id != face.id && loading(face)).unwrap_or(face);
     let facts = match library.facts.get(&snapshot, face) {
         Facts::Ready(facts) => Some(facts),
         _ => None,
     };
+    if facts.is_some() {
+        ui.data_mut(|data| data.insert_temp(last_id, face.id));
+    }
     let list = facts.as_ref().map(|facts| features_ui::entries(face.id, facts)).unwrap_or_default();
     // The selection lasts while the pane shows the family.
     let selected_id = Id::unique("library-features-selection");
