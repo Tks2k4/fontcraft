@@ -500,10 +500,14 @@ impl FontsPanel {
         self.note_fit(looked) && every_char
     }
 
-    /// The family at `i` in the index with the text the user typed, whichever font draws it here: its subset shows what
-    /// the font lacks. `None` when it shows a sample of its own.
+    /// The family at `i` in the index with the text the user typed: its subset shows what the font lacks. `None` when it
+    /// shows a sample of its own, or is drawn in a font of its name that didn't come from the index, which can have
+    /// other characters.
     fn judged_row<'a>(&self, index: &'a Index, i: usize) -> Option<SubsetRow<'a>> {
         let family = index.families().get(i)?;
+        if self.own_faces(index, i).any(|face| face.source != Source::Store) {
+            return None;
+        }
         Some((family, self.family_sample(index, family))).filter(|(_, sample)| self.judges(sample))
     }
 

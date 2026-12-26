@@ -974,7 +974,9 @@ impl FamilyStyles<'_> {
             Owner::Installed => &self.panel.catalog,
             Owner::Preview => &self.panel.previews,
         };
-        let covers = file_of(self.family, face).and_then(|file| self.covers(file));
+        // A face that didn't come from the index can have other characters than the index's file of its name.
+        let indexed = owner == Owner::Preview || face.source == Source::Store;
+        let covers = indexed.then(|| file_of(self.family, face)).flatten().and_then(|file| self.covers(file));
         StyleLine::new(style, Some(HeldFace::local(owner, face.clone(), catalog)), action).covering(covers)
     }
 

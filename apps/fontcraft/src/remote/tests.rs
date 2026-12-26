@@ -885,6 +885,50 @@ fn only_fonts_with_every_character_leaves_out_what_the_previews_show_to_lack_one
     assert_eq!(rig.panel.borrow().results().len(), 60);
 }
 
+/// With right-to-left samples an Arabic family shows its own sentence, so the typed text it lacks a character of takes
+/// it out no more.
+#[test]
+fn a_family_that_shows_its_own_right_to_left_sentence_is_not_judged_by_the_typed_text() {
+    let family = |name: &str, script: &str, n: &str| {
+        format!(
+            r#"{{"family":"{name}","categories":["SANS_SERIF"],"languages":[0],"scripts":["{script}"],"license":"OFL","files":[{{"path":"ofl/{n}/{n}-Regular.ttf","size":1000,"sha256":"{}","style":"normal","weight":400,"axes":[],"postscript":[]}}]}}"#,
+            n.repeat(32)
+        )
+    };
+    let service = Arc::new(FakeService::default());
+    let index = service_index(&[family("Arabic One", "Arab", "0a"), family("Latin One", "Latn", "0b")].join(","));
+    let mut rig = service_rig("rtl-own-sample", &service, index);
+    rig.set_previews(true);
+    rig.view(|view| view.filters.every_char = true);
+    rig.sample("AB");
+    assert!(rig.panel.borrow().results().is_empty(), "both lack the B: {:?}", rig.panel.borrow().results());
+    rig.view(|view| view.rtl = true);
+    rig.load();
+    assert_eq!(rig.panel.borrow().results(), ["Arabic One"]);
+    assert_eq!(rig.panel.borrow().unchecked(), 0, "there is nothing to check");
+}
+
+/// A font of the system that only shares its name with one of the index can have other characters, so the index's font
+/// says nothing about it.
+#[test]
+fn a_system_font_is_not_marked_by_what_the_font_of_its_name_online_lacks() {
+    let service = Arc::new(FakeService::default());
+    let root = root("system-namesake");
+    let system = root.join("usr/share/fonts");
+    std::fs::create_dir_all(&system).unwrap();
+    std::fs::create_dir_all(root.join("store")).unwrap();
+    std::fs::write(system.join("Ubuntu-Light.ttf"), epaint_default_fonts::UBUNTU_LIGHT).unwrap();
+    let store = Arc::new(FakeStore::new(root.join("store"), HashMap::new()));
+    let previews = Previews::new(store.clone()).with_fetcher(service.clone()).with_cache(None);
+    let panel = FontsPanel::new(Options::new(catalog(&root), store.clone(), Ok(index()))).with_previews(previews);
+    let mut rig = show(panel, store, host_with(Arc::new(MemorySections::default()), Arc::new(InlineJobs)));
+    rig.set_previews(true);
+    rig.sample("AB");
+    let says = |family: &str| rig.cards().iter().any(|name| name.starts_with(family) && name.contains("Missing"));
+    assert!(says("Hack"), "{:?}", rig.cards());
+    assert!(!says("Ubuntu"), "Ubuntu has the B: {:?}", rig.cards());
+}
+
 /// The library's filters narrow the catalogue by what the index says of its families, counted as the library counts.
 #[test]
 fn the_library_s_filters_narrow_the_catalogue() {

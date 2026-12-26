@@ -315,8 +315,9 @@ impl Fit {
 }
 
 /// What the results were worked out for: the search, the panel's own filters, the installed fonts, the library's
-/// filters, and with "Only fonts with every character" the sample text and how many families are known to lack some.
-type ResultsFor = (Query, ShowFilter, Option<String>, Option<u64>, Filters, Option<(String, usize)>);
+/// filters, and with "Only fonts with every character" the sample text, whether samples are right to left and how many
+/// families are known to lack some of it.
+type ResultsFor = (Query, ShowFilter, Option<String>, Option<u64>, Filters, Option<(String, bool, usize)>);
 
 /// The Fonts panel's state: the installed fonts and the catalogue with the search, the filters, the downloads in
 /// progress and the settings. Build it with `Options`; the host shows it with [`FontsPanelView`] once per frame.
@@ -880,7 +881,7 @@ impl FontsPanel {
             self.fit = Fit::of(typed);
         }
         let Ok(c) = &self.catalogue else { return };
-        let every_char = self.view.filters.every_char.then(|| (self.fit.text.clone(), self.fit.lacking));
+        let every_char = self.view.filters.every_char.then(|| (self.fit.text.clone(), self.view.rtl, self.fit.lacking));
         let key = (self.query.clone(), self.show, self.source.clone(), self.installed_generation, self.view.filters.clone(), every_char);
         if self.results_for.as_ref() == Some(&key) {
             return;
@@ -889,8 +890,11 @@ impl FontsPanel {
         let from = |i: usize, source: &Option<String>| source.as_ref().is_none_or(|s| c.index.families().get(i).is_some_and(|f| &f.source == s));
         let by_name = &self.installed_by_name;
         let installed = |i: usize| own_faces(by_name, &c.index, i).next().is_some();
-        let candidates =
-            c.search.families(&c.index, &self.query).into_iter().filter(|&i| from(i, &self.source) && !(every_char && self.fit.lacks(i)));
+        let candidates = c
+            .search
+            .families(&c.index, &self.query)
+            .into_iter()
+            .filter(|&i| from(i, &self.source) && !(every_char && self.fit.lacks(i) && self.shows_typed(&c.index, i)));
         let asked = Asked { filters: &self.view.filters, show: self.show, installed: &installed };
         let found = facets::find(&c.facts, candidates, &asked);
         (self.results, self.counts, self.show_counts) = (found.families, found.counts, found.shows);
@@ -925,7 +929,14 @@ impl FontsPanel {
         if !self.view.filters.every_char || self.fit.chars.is_empty() {
             return 0;
         }
-        self.results.iter().filter(|i| !self.fit.missing.contains_key(i)).count()
+        let Ok(c) = &self.catalogue else { return 0 };
+        self.results.iter().filter(|&&i| !self.fit.missing.contains_key(&i) && self.shows_typed(&c.index, i)).count()
+    }
+
+    /// Whether the family at `i` in `index` shows the typed text: with right-to-left samples, a family for a
+    /// right-to-left script shows its own sentence in place of another text, which it lacks nothing of.
+    fn shows_typed(&self, index: &Index, i: usize) -> bool {
+        !self.view.rtl || index.families().get(i).is_some_and(|family| self.judges(&self.family_sample(index, family)))
     }
 
     /// Whether `i` was already looked at for the typed text.
