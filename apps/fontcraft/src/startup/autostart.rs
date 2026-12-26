@@ -107,11 +107,16 @@ pub fn is_on(entry: &Entry) -> bool {
 pub fn renew() {
     if let Ok(entry @ Entry::RunValue { .. }) = for_this_run()
         && let Entry::RunValue { name, command } = &entry
-        && run_value(name).is_some_and(|value| command.strip_suffix(crate::tray::ARGUMENT).is_some_and(|old| old.trim_end() == value))
+        && run_value(name).is_some_and(|value| is_old(&value, command))
         && let Err(e) = set(&entry, true)
     {
         log::warn!("the start at sign-in was not brought up to date: {e}");
     }
+}
+
+/// Whether `value` is what version 0.2 wrote where this one writes `command`.
+fn is_old(value: &str, command: &str) -> bool {
+    command.strip_suffix(crate::tray::ARGUMENT).is_some_and(|old| old.trim_end() == value)
 }
 
 /// Puts `entry` in place, or removes it.
@@ -241,6 +246,22 @@ mod tests {
             panic!("Linux uses a file")
         };
         assert!(path.starts_with(config.join("autostart")), "{path:?}");
+    }
+
+    /// Only the entry of this very program from version 0.2 is brought up to date: not one that is
+    /// already, and not another copy's or one the user changed.
+    #[test]
+    fn only_this_program_s_entry_from_before_the_tray_is_old() {
+        let command = |exe: &str| {
+            let place = Place { exe: Path::new(exe), home: Path::new(r"C:\Users\sam"), config_home: None };
+            let Entry::RunValue { command, .. } = entry(System::Windows, &place) else { panic!("Windows uses a value") };
+            command
+        };
+        let now = command(r"C:\Program Files\FontCraft\fontcraft.exe");
+        assert!(is_old(r#""C:\Program Files\FontCraft\fontcraft.exe""#, &now));
+        assert!(!is_old(&now, &now), "written by this version");
+        assert!(!is_old(r#""D:\Portable\fontcraft.exe""#, &now), "another copy's");
+        assert!(!is_old(r#""C:\Program Files\FontCraft\fontcraft.exe" --version"#, &now), "changed by the user");
     }
 
     /// The setting reads the entry back: on once written, off once removed, and off when the

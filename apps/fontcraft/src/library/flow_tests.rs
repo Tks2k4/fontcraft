@@ -11838,6 +11838,27 @@ fn the_about_page_looks_for_an_update_and_installs_the_one_it_finds() {
 }
 
 #[test]
+fn restarting_for_an_update_says_once_that_the_close_is_no_ordinary_one() {
+    use craft::update::release::Release;
+    use craft::update::updater::Updater;
+
+    use crate::updates::{Offer, Updates};
+
+    let (mut fx, shared, _folders) = about_with_an_update("update-restart", true);
+    let release = Release { tag: "v99.0.0".into(), version: "99.0.0".parse().ok(), ..Release::default() };
+    let updater = Updater::ready_for_tests(Updates::app(), "0.0.1", release.clone(), || Ok(()));
+    shared.borrow_mut().as_mut().expect("open").updates = Updates::scripted(updater, &release, true);
+    fx.settle();
+    let closes = || shared.borrow_mut().as_mut().expect("open").updates.take_close();
+    assert!(!closes(), "a ready update waits for the user");
+    shared.borrow_mut().as_mut().expect("open").updates.take(Offer::Restart);
+    fx.settle();
+    // The tray would keep an app that isn't told so, and the update would never install.
+    assert!(closes());
+    assert!(!closes(), "a later close by the user goes to the tray again");
+}
+
+#[test]
 fn a_copy_that_cannot_replace_itself_offers_the_download() {
     let (mut fx, shared, _folders) = about_with_an_update("update-download", false);
     shared.borrow_mut().as_mut().expect("open").updates.check_now();

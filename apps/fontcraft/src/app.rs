@@ -29,7 +29,7 @@ use crate::menus::Menus;
 use crate::prefs::{self, DataPlace, Prefs};
 use crate::remote::{FontsPanelWords, install_interface_fonts};
 use crate::startup::autostart;
-use crate::tray::Tray;
+use crate::tray::{self, Tray};
 use crate::words::{self, LibraryWords};
 
 /// craft-fonts' interface faces (build.rs); empty unless built with `CRAFT_FONTS_DIR`.
@@ -180,7 +180,7 @@ impl ShellApp for FontCraft {
             self.tray.quitting(ctx);
         }
         let on = self.settings.lock().get().startup.close_to_tray;
-        self.tray.logic(ctx, on);
+        self.tray.logic(ctx, on && tray::AVAILABLE);
     }
 
     fn tick(&mut self, now: Instant) -> Option<Instant> {

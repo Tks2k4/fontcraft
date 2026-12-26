@@ -37,8 +37,12 @@ pub enum Request {
 /// Sends a request to the app and wakes it, also while its window is hidden.
 type Ask = Arc<dyn Fn(Request) + Send + Sync>;
 
+/// Puts the icon in the tray, and answers other starts of the app while it shows.
+type Make = fn(Ask) -> Result<(Icon, Option<Running>), String>;
+
 /// The tray's icon and whether the window is hidden behind it.
 pub struct Tray {
+    make: Make,
     ask: Ask,
     requests: Receiver<Request>,
     /// `None` until the setting is first read, and while the icon can't be made.
@@ -65,6 +69,10 @@ enum Window {
 impl Tray {
     /// Without an icon yet. With `hidden`, the window starts in the tray.
     pub fn new(ctx: &Context, hidden: bool, words: Arc<LibraryWords>) -> Self {
+        Tray::with(ctx, hidden, words, |ask| Ok((Icon::new(Arc::clone(&ask))?, Running::start(ask))))
+    }
+
+    fn with(ctx: &Context, hidden: bool, words: Arc<LibraryWords>, make: Make) -> Self {
         let (sender, requests): (Sender<Request>, _) = channel();
         let wake = ctx.clone();
         let ask: Ask = Arc::new(move |request| {
@@ -73,7 +81,7 @@ impl Tray {
             wake.request_repaint_of(ViewportId::ROOT);
         });
         let window = if hidden { Window::Hiding } else { Window::Shown };
-        Tray { ask, requests, icon: None, running: None, on: false, window, words, quit_until: 0 }
+        Tray { make, ask, requests, icon: None, running: None, on: false, window, words, quit_until: 0 }
     }
 
     /// The menu in another language.
@@ -91,7 +99,7 @@ impl Tray {
     /// Runs each frame, also while the window is hidden: follows the setting `on`, and does what was
     /// asked of the tray.
     pub fn logic(&mut self, ctx: &Context, on: bool) {
-        self.follow(on && AVAILABLE);
+        self.follow(on);
         if self.window == Window::Hiding {
             // Without an icon nothing could show the window again.
             self.window = if self.icon.is_some() { Window::Hidden } else { Window::Shown };
@@ -121,10 +129,10 @@ impl Tray {
         if !on {
             return;
         }
-        match Icon::new(Arc::clone(&self.ask)) {
-            Ok(icon) => {
+        match (self.make)(Arc::clone(&self.ask)) {
+            Ok((icon, running)) => {
                 self.icon = Some(icon);
-                self.running = Running::start(Arc::clone(&self.ask));
+                self.running = running;
                 self.label();
             }
             Err(e) => log::warn!("no icon in the system tray, so closing the window quits: {e}"),
@@ -159,18 +167,61 @@ impl Tray {
 mod tests {
     use super::*;
 
-    fn frame(ctx: &Context, tray: &mut Tray) {
-        ctx.run_ui(Default::default(), |ui| tray.logic(ui.ctx(), false)).textures_delta.clear();
+    /// A tray whose icon leaves the user's own tray alone.
+    fn tray(ctx: &Context, hidden: bool) -> Tray {
+        Tray::with(ctx, hidden, Arc::default(), |_| Ok((Icon::for_tests(), None)))
+    }
+
+    /// One frame with the setting `on`, and what it asks of the window.
+    fn frame(ctx: &Context, tray: &mut Tray, on: bool) -> Vec<ViewportCommand> {
+        let mut output = ctx.run_ui(Default::default(), |ui| tray.logic(ui.ctx(), on));
+        output.textures_delta.clear();
+        let mut commands = output.viewport_output.remove(&ViewportId::ROOT).map(|window| window.commands).unwrap_or_default();
+        // egui's own, in its first frame.
+        commands.retain(|command| !matches!(command, ViewportCommand::SetTheme(_)));
+        commands
+    }
+
+    #[test]
+    fn a_closed_window_hides_until_it_is_asked_for_and_quit_ends_the_app_from_the_tray() {
+        let ctx = Context::default();
+        let mut tray = tray(&ctx, false);
+        assert_eq!(frame(&ctx, &mut tray, true), [], "the window stays until it is closed");
+        assert!(tray.takes_close(&ctx));
+        assert_eq!(frame(&ctx, &mut tray, true), [ViewportCommand::Visible(false)]);
+        tray.relabel(Arc::default());
+        assert_eq!(frame(&ctx, &mut tray, true), [], "another language leaves it hidden");
+
+        (tray.ask)(Request::Show);
+        let shown = frame(&ctx, &mut tray, true);
+        assert!(shown.contains(&ViewportCommand::Visible(true)) && shown.contains(&ViewportCommand::Focus), "{shown:?}");
+
+        assert!(tray.takes_close(&ctx));
+        frame(&ctx, &mut tray, true);
+        (tray.ask)(Request::Quit);
+        assert_eq!(frame(&ctx, &mut tray, true), [ViewportCommand::Close]);
+        assert!(!tray.takes_close(&ctx), "the close that follows ends the app");
+    }
+
+    #[test]
+    fn a_close_quits_again_once_the_setting_is_off() {
+        let ctx = Context::default();
+        let mut tray = tray(&ctx, false);
+        frame(&ctx, &mut tray, true);
+        frame(&ctx, &mut tray, false);
+        assert!(!tray.takes_close(&ctx));
+        frame(&ctx, &mut tray, true);
+        assert!(tray.takes_close(&ctx), "and goes to the tray when it is on again");
     }
 
     #[test]
     fn a_close_goes_to_the_tray_only_from_the_window_and_not_as_the_app_quits() {
         let ctx = Context::default();
-        let mut tray = Tray::new(&ctx, false, Arc::default());
-        frame(&ctx, &mut tray);
+        let mut tray = tray(&ctx, false);
+        frame(&ctx, &mut tray, false);
         assert!(!tray.takes_close(&ctx), "the setting is off");
 
-        tray.icon = Some(Icon::for_tests());
+        frame(&ctx, &mut tray, true);
         tray.quitting(&ctx);
         assert!(!tray.takes_close(&ctx), "the user quits");
         for _ in 0..=QUIT_FRAMES {
@@ -185,8 +236,15 @@ mod tests {
     #[test]
     fn a_start_in_the_tray_shows_the_window_when_there_is_no_icon() {
         let ctx = Context::default();
-        let mut tray = Tray::new(&ctx, true, Arc::default());
-        frame(&ctx, &mut tray);
-        assert_eq!(tray.window, Window::Shown);
+        let mut tray = Tray::with(&ctx, true, Arc::default(), |_| Err("no tray".to_owned()));
+        assert_eq!(frame(&ctx, &mut tray, true), [], "nothing could show a hidden window again");
+        assert!(!tray.takes_close(&ctx), "and closing it quits");
+    }
+
+    #[test]
+    fn a_start_in_the_tray_hides_the_window() {
+        let ctx = Context::default();
+        let mut tray = tray(&ctx, true);
+        assert_eq!(frame(&ctx, &mut tray, true), [ViewportCommand::Visible(false)]);
     }
 }
