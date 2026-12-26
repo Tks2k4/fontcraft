@@ -59,7 +59,7 @@ pub fn show(ui: &mut Ui, library: &mut Library, fonts: &mut FontsView) {
                 fonts.set_tab(Tab::Catalogue);
                 // The library's search field searches the catalogue too: the window has one.
                 fonts.search(&library.search);
-                fonts.show(ui);
+                fonts.show(ui, &mut library.view);
             }
             Place::Library(view) if library_only(&view) && library.marks().data().folders.is_empty() => {
                 let notice = Notice::new(Tone::Neutral, words.empty_text.clone())

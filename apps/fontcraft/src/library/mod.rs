@@ -16,7 +16,7 @@ pub mod faces;
 mod facts_cache;
 mod feature_about;
 pub mod features_ui;
-mod filters;
+pub(crate) mod filters;
 #[cfg(test)]
 mod flow_tests;
 pub mod folders;
@@ -535,11 +535,6 @@ impl Library {
     /// ([`details::State`]).
     pub(crate) fn details_family(&self) -> Option<FamilyKey> {
         self.shown_lead().filter(|key| self.details.open_on(&self.place, key))
-    }
-
-    /// Whether the place shown draws samples, so the sample text and size apply to it.
-    pub fn shows_samples(&self) -> bool {
-        matches!(self.place, Place::Library(_) | Place::Compare)
     }
 
     /// Reads what the service published since the last frame and moves the user's marks of

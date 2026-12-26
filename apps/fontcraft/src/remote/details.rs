@@ -39,14 +39,16 @@ use crate::remote::clash::store_owner;
 use crate::remote::faces::Owner;
 use crate::remote::jobs::Kind;
 use crate::remote::legal::{Legal, legal_key};
-use crate::remote::specimen::{FontSample, HeldFace};
+use crate::remote::specimen::{FontSample, HeldFace, SampleLook};
 use crate::remote::subsets::SubsetFont;
+use crate::words::LibraryWords;
 use craft::font_catalog::{style_italic, style_weight};
 use craft::font_manager::axes::{AxisSliders, AxisValues, FontAxis, OpticalSize, read_axes};
 use craft::font_manager::index::{Family, FontFile, Index, script_name, source_label};
 use craft::font_manager::store::LegalText;
 use craft::font_manager::{FaceInfo, Source};
 use craft::font_store::Instance;
+use craft_font_library::Coverage;
 use craft_font_library::style_names::Named;
 
 /// The sample is at least this many points: the sheet shows styles, not thumbnails.
@@ -411,7 +413,7 @@ struct Sheet {
     uncurated: Option<String>,
     failure: Option<Failed>,
     lines: Vec<StyleLine>,
-    /// The family's files, by position, whose styles the preview service draws.
+    /// The family's files, by position, whose styles the preview service draws or shows what they lack.
     subset_files: Vec<usize>,
     /// The variable files among them, with the sliders of their axes.
     axes: Vec<FileAxes>,
@@ -423,6 +425,8 @@ struct Sheet {
     /// The family's position in the index; none for an installed family, whose styles cannot be installed.
     index: Option<usize>,
     sample: String,
+    /// How the styles' samples are drawn.
+    look: SampleLook,
 }
 
 /// What the details sheet reports.
@@ -467,7 +471,7 @@ impl<'a> DetailsSheet<'a> {
             panel.detail = None;
             return DetailsOutput { response: ui.response(), closed: true };
         };
-        let points = panel.settings.size.max(MIN_SAMPLE_POINTS);
+        let points = panel.view.size.max(MIN_SAMPLE_POINTS);
         let mut todo: Vec<Do> = Vec::new();
         let mut open = true;
         // The sheet is for reading: no field of it takes the keyboard when it opens.
@@ -559,8 +563,20 @@ impl Sheet {
             previewed: previewed.as_deref(),
             job: &job,
         };
-        let (lines, subset_files) = styles.lines();
+        let (mut lines, mut subset_files) = styles.lines();
+        if panel.view.mark_missing {
+            let library = env.words::<LibraryWords>();
+            for line in &mut lines {
+                let missing = line.covers.as_deref().map_or(0, |covers| panel.missing(covers)) as u64;
+                line.lacks = (missing > 0).then(|| library.missing_chars.text(missing, &env.format().integer(missing)).to_string());
+            }
+        }
         let axes = styles.axes(&subset_files);
+        if panel.judges(&sample) && panel.subsets.serves(&family) {
+            // An installed style's subset shows what it lacks of the typed text.
+            subset_files = (0..family.files.len()).collect();
+        }
+        let look = panel.look_of(&sample, None);
         let mut facts = family_facts(env, words, &index, &family, &size);
         let not_curated = env.view().resolve(&words.not_curated);
         let source_fact = if curated { source.to_owned() } else { format!("{source} · {}", not_curated.as_str()) };
@@ -596,6 +612,7 @@ impl Sheet {
             legal: legal_texts(panel, &family),
             index: Some(i),
             sample,
+            look,
         })
     }
 
@@ -627,6 +644,7 @@ impl Sheet {
             (words.styles_fact.clone(), format.integer(family.faces.len() as u64)),
             (words.files_fact.clone(), format.integer(files.len() as u64)),
         ];
+        let sample = panel.installed_sample(&family.name);
         Some(Sheet {
             eyebrow: source_name(&names, source).as_str().to_owned(),
             title: family.name.clone(),
@@ -654,7 +672,8 @@ impl Sheet {
             upstream: None,
             legal: Vec::new(),
             index: None,
-            sample: panel.installed_sample(&family.name),
+            look: panel.look_of(&sample, None),
+            sample,
         })
     }
 
@@ -790,7 +809,7 @@ impl Sheet {
         Text::new(counted.text(total as u64, &count)).shade(Shade::Faint).show(ui);
         let source = Lines(&self.lines);
         let out = StyleList::new(self.title.clone(), words.no_styles.clone())
-            .show_items(ui, &source, &mut |key, _| StyleRow::new(&self.lines[*key], &self.title, &self.sample, points, words));
+            .show_items(ui, &source, &mut |key, _| StyleRow::new(&self.lines[*key], &self.title, &self.sample, points, &self.look, words));
         for event in out.events {
             let CollectionEvent::Item(key, _) = event else { continue };
             match &self.lines[key].action {
@@ -955,30 +974,36 @@ impl FamilyStyles<'_> {
             Owner::Installed => &self.panel.catalog,
             Owner::Preview => &self.panel.previews,
         };
-        StyleLine::new(style, Some(HeldFace::local(owner, face.clone(), catalog)), action)
+        let covers = file_of(self.family, face).and_then(|file| self.covers(file));
+        StyleLine::new(style, Some(HeldFace::local(owner, face.clone(), catalog)), action).covering(covers)
+    }
+
+    /// The characters of the typed text `file` has, once known.
+    fn covers(&self, file: &FontFile) -> Option<Arc<Coverage>> {
+        self.panel.judges(self.sample).then(|| self.panel.subsets.detail_covers(self.index, self.family, file, self.sample)).flatten()
     }
 
     /// The rows of a file drawn by the preview service: a static file's one, or a variable file's named instances and
     /// the row that follows its axis sliders, all at coordinates of one subset that keeps every axis. `styles` are the
     /// names the instances show.
     fn subset_lines(&self, file: &FontFile, styles: Vec<String>, action: Action, lines: &mut Vec<StyleLine>) {
-        let face = self.subset(file).map(HeldFace::Subset);
+        let (face, covers) = (self.subset(file).map(HeldFace::Subset), self.covers(file));
         if !file.is_variable() {
-            lines.push(StyleLine::new(file_label(file), face, action));
+            lines.push(StyleLine::new(file_label(file), face, action).covering(covers));
             return;
         }
         // A variable file installs whole: the file's action on its first row.
         if file.instances.is_empty() {
-            lines.push(StyleLine::new(self.words.default_style.as_str(), face.clone(), action));
+            lines.push(StyleLine::new(self.words.default_style.as_str(), face.clone(), action).covering(covers.clone()));
         } else {
             let actions = std::iter::once(action).chain(std::iter::repeat(Action::None));
             lines.extend(file.instances.iter().zip(styles).zip(actions).map(|((instance, style), action)| {
                 let coords = instance.coordinates.iter().filter_map(|(tag, v)| Some((axis_tag(tag)?, *v))).collect();
-                StyleLine::new(style, face.clone(), action).at(coords)
+                StyleLine::new(style, face.clone(), action).at(coords).covering(covers.clone())
             }));
         }
         let values = self.panel.detail_axes.get(&file.sha256).cloned().unwrap_or_default();
-        lines.push(StyleLine { sliders: true, ..StyleLine::new(file_label(file), face, Action::None).at(values) });
+        lines.push(StyleLine { sliders: true, ..StyleLine::new(file_label(file), face, Action::None).at(values).covering(covers) });
     }
 
     fn subset(&self, file: &FontFile) -> Option<SubsetFont> {

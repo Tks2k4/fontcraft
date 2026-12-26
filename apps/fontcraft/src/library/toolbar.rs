@@ -62,15 +62,36 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     selection_bar(ui, library, words);
 }
 
-/// The chips of the filters set, one per choice, each a soft accent badge whose end holds the
-/// button that takes its choice out, then Clear All; nothing while no filter is set. Focus moves
-/// from a chip's button that goes to the next one, or to Clear All after the last, and to the
-/// families when the row goes.
+/// The chips of the filters set ([`chip_bar`]), each a soft accent badge whose end holds the button that takes its
+/// choice out; nothing while no filter is set. Focus moves to the families when the row goes.
 fn filter_chips(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     if !library.view.filtered() {
         return;
     }
     let chosen = super::filters::chosen(library, words);
+    let chips = chip_bar(ui, &chosen, words);
+    if let Some(at) = chips.removed {
+        chosen[at].0.remove(&mut library.view.filters);
+    }
+    if chips.clear {
+        library.clear_filters();
+    }
+    if !library.view.filtered() {
+        focus::request(ui.ctx(), FocusTarget::Id(families_id()));
+    }
+}
+
+/// What the user pressed in a [`chip_bar`].
+pub(crate) struct Chips {
+    /// The choice, by position, whose chip was taken out.
+    pub removed: Option<usize>,
+    /// Clear All was pressed.
+    pub clear: bool,
+}
+
+/// The chips of `chosen`, each a choice and its name, then Clear All. Focus moves from a chip's button that goes to
+/// the next one, or to Clear All after the last.
+pub(crate) fn chip_bar<T: std::fmt::Debug>(ui: &mut Ui, chosen: &[(T, Label)], words: &LibraryWords) -> Chips {
     let chip_words = Env::of(ui).words::<ChipWords>().clone();
     let rtl = Env::of(ui).direction == Direction::Rtl;
     let mut removed = None;
@@ -92,15 +113,7 @@ fn filter_chips(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
         let all = if removed.is_some_and(|gone| gone + 1 == chosen.len()) { all.request_focus(FocusRequest::Take) } else { all };
         clear = clicked(&all.show(ui));
     });
-    if let Some(at) = removed {
-        chosen[at].0.remove(&mut library.view.filters);
-    }
-    if clear {
-        library.clear_filters();
-    }
-    if !library.view.filtered() {
-        focus::request(ui.ctx(), FocusTarget::Id(families_id()));
-    }
+    Chips { removed, clear }
 }
 
 /// The parts of the window's body: the panes, and the bottom bar under them.
@@ -111,7 +124,7 @@ enum Part {
 }
 
 /// The window's body: `panes` over the bottom bar, which runs across the whole width of the
-/// window on the places that show samples. Its top edge is a divider the
+/// window on every place, so the sample text and size are one for the library and the online fonts. Its top edge is a divider the
 /// user drags, or moves with the arrow keys, to make the bar taller; the height is saved in
 /// `settings`, and a double click on the divider sets one line back. `library` finds the library
 /// in `state`.
@@ -129,10 +142,7 @@ pub fn over_bottom_bar<S>(
     let line = env.tokens.size.bar.options.max(env.tokens.size.pane.least);
     let rect = ui.available_rect_before_wrap();
     let prefs = settings.lock().get().sample_bar.clone();
-    if !library(state).shows_samples() {
-        Stack::new().sizing(Sizing::Fill).show_at(ui, rect, |ui, _| panes(ui, state));
-        return;
-    }
+
     // The panes keep at least half the body.
     let most = (rect.height() / 2.0).max(line);
     let limits = move |part: &Part| match part {
