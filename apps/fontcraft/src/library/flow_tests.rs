@@ -267,7 +267,12 @@ fn a_family_added_to_a_new_collection_is_all_its_view_lists() {
 
     // Picking the collection in the sidebar lists Hack alone.
     let name = shared.borrow().as_ref().and_then(|l| l.marks.data().collections.first().map(|c| c.name.clone())).expect("named");
-    let row = fx.by_label(&name).expect("the collection is in the sidebar");
+    let row = {
+        let tree = fx.tree();
+        // The button that makes the next collection has the name a new collection is given.
+        let row = tree.keys().into_iter().find(|&key| tree.name_of(key) == Some(name.as_str()) && tree.role_of(key) != Some(Role::BUTTON));
+        row.and_then(|key| fx.target(key)).expect("the collection is in the sidebar")
+    };
     fx.click(&row).settle();
     let mut held = shared.borrow_mut();
     let library = held.as_mut().expect("open");
