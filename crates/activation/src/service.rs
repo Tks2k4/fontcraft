@@ -896,9 +896,8 @@ impl Worker {
                     if deactivate {
                         let result = self.deactivate_on_stop();
                         *lock(&self.shared.stopped) = Some(result);
-                    } else {
-                        self.wait_for_notice();
                     }
+                    self.wait_for_notice();
                     return;
                 }
                 Next::Follow => {
@@ -1193,6 +1192,9 @@ impl Worker {
             log::warn!("integrity results could not be kept: {e}");
         }
 
+        if !unasked && self.gives_up() {
+            return Vec::new();
+        }
         // From here on the files that wait for an answer change too, so the request is finished.
         self.asked.clear();
         let mut sorted = Sorted::default();
