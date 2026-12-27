@@ -205,11 +205,16 @@ fn file_name(face: &FaceInfo) -> Option<String> {
     face.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned())
 }
 
-/// The index file a face comes from: by PostScript name, else by weight and slant.
-fn file_of<'a>(family: &'a Family, face: &FaceInfo) -> Option<&'a FontFile> {
+/// The index file named as a face is, by its file or PostScript name.
+fn file_named<'a>(family: &'a Family, face: &FaceInfo) -> Option<&'a FontFile> {
     let by_name = file_name(face).and_then(|n| family.files.iter().find(|f| f.file_name() == n));
     let by_postscript = || face.postscript_name.as_ref().and_then(|ps| family.files.iter().find(|f| f.postscript.contains(ps)));
-    by_name.or_else(by_postscript).or_else(|| family.files.iter().find(|f| f.has_weight(face.weight.round() as u16, face.italic)))
+    by_name.or_else(by_postscript)
+}
+
+/// The index file a face comes from: by name, else by weight and slant.
+fn file_of<'a>(family: &'a Family, face: &FaceInfo) -> Option<&'a FontFile> {
+    file_named(family, face).or_else(|| family.files.iter().find(|f| f.has_weight(face.weight.round() as u16, face.italic)))
 }
 
 /// What the sheet asks of the panel once the pass has drawn it.
@@ -975,8 +980,12 @@ impl FamilyStyles<'_> {
             Owner::Preview => &self.panel.previews,
         };
         // A face that didn't come from the index can have other characters than the index's file of its name.
-        let indexed = owner == Owner::Preview || face.source == Source::Store;
-        let covers = indexed.then(|| file_of(self.family, face)).flatten().and_then(|file| self.covers(file));
+        let file = match owner {
+            Owner::Preview => file_of(self.family, face),
+            Owner::Installed if face.source == Source::Store => file_named(self.family, face),
+            Owner::Installed => None,
+        };
+        let covers = file.and_then(|file| self.covers(file));
         StyleLine::new(style, Some(HeldFace::local(owner, face.clone(), catalog)), action).covering(covers)
     }
 

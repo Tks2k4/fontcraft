@@ -859,6 +859,8 @@ impl FontsPanel {
             return;
         }
         self.installed_generation = Some(generation);
+        // Another font may draw a family now, so what the families lack is looked at again.
+        self.fit = Fit::default();
         let faces = self.catalog.faces();
         self.installed = group(&faces);
         self.installed_by_name.clear();

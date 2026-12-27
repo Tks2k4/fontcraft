@@ -927,6 +927,13 @@ fn a_system_font_is_not_marked_by_what_the_font_of_its_name_online_lacks() {
     let says = |family: &str| rig.cards().iter().any(|name| name.starts_with(family) && name.contains("Missing"));
     assert!(says("Hack"), "{:?}", rig.cards());
     assert!(!says("Ubuntu"), "Ubuntu has the B: {:?}", rig.cards());
+
+    // Nor does what was read of the index's font before the system got one of its name.
+    std::fs::write(system.join("Hack-Regular.ttf"), epaint_default_fonts::HACK_REGULAR).unwrap();
+    rig.panel.borrow().catalog.rescan();
+    rig.view(|view| view.filters.every_char = true);
+    rig.load();
+    assert_eq!(rig.panel.borrow().results(), ["Hack", "Ubuntu"]);
 }
 
 /// The library's filters narrow the catalogue by what the index says of its families, counted as the library counts.
