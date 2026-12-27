@@ -11605,3 +11605,21 @@ fn a_font_whose_folder_s_file_was_gone_is_not_mentioned_after_deactivate_all() {
     let held = shared.borrow();
     assert_eq!(held.as_ref().expect("open").problem(), None, "the later activation went well");
 }
+
+#[test]
+fn the_features_tab_scrolls_its_list_and_not_the_pane_while_the_header_leaves_it_room() {
+    let (fonts, ledger) = (temp_folder("features-room"), temp_folder("features-room-ledger"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    fx.room(vec2(1300.0, 420.0));
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Hack"));
+        library.settings.lock().update(|prefs| prefs.details.tab = DetailsTab::Features);
+    }
+    settle_until(&mut fx, |fx| !feature_ticks(fx).is_empty());
+    let tab = |fx: &Fixture| fx.by_label("Features").expect("the tab is shown").rect;
+    let before = tab(&fx);
+    fx.frame(vec![pointer::moved(before.center()), pointer::wheel(-200.0)]).settle();
+    assert_eq!(tab(&fx), before, "the tabs stay in place");
+}

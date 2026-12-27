@@ -14,9 +14,8 @@ use craft::theme::variant::{Emphasis, Tone};
 use craft::ui::buttons::{Button, Link};
 use craft::ui::choice::Checkbox;
 use craft::ui::contract::{
-    Access, Bind, Collection, CollectionEvent, CollectionProps, CollectionResponse, Common, Component, ContainerProps, Cx, Entry, ItemOutput,
-    MeasureCx, Name, NoValue, Outcome, Pad, PartsCx, Props as _, Role, Scroll, SelectMode, Show as _, ShowCollection as _, ShowContainer as _,
-    Sizing, clicked,
+    Access, Bind, Collection, CollectionEvent, CollectionProps, CollectionResponse, Common, Component, ContainerProps, Cx, Entry, Gap, ItemOutput,
+    MeasureCx, Name, NoValue, Outcome, PartsCx, Props as _, Role, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing, clicked,
 };
 use craft::ui::display::{Badge, Progress, Shade, Spinner, Text};
 use craft::ui::form::{SliderField, SliderFieldLayout};
@@ -212,7 +211,7 @@ impl FontsPanel {
     pub(crate) fn filters(&mut self, ui: &mut Ui, texts: &Texts<'_>) {
         let browse = texts.browse;
         // Padded, headed and with overlined sections, as the library's filter column is.
-        Stack::new().fill().pad(Pad::Regular).scroll(Scroll::vertical()).label(browse.filters.clone()).show(ui, |ui, _| {
+        crate::scrolls::padded(ui, Stack::new().fill().label(browse.filters.clone()), Gap::Row, |ui| {
             Row::new().show(ui, |ui, _| {
                 Text::new(browse.filters.clone()).role(TypeRole::BodyStrong).show(ui);
                 if self.tab == Tab::Catalogue && clicked(&Link::new(browse.clear_filters.clone()).enabled(self.filtered()).show(ui)) {

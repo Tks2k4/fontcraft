@@ -17,7 +17,7 @@ use craft::theme::variant::Tone;
 use craft::theme_store::{AppearanceDraft, Target};
 use craft::ui::buttons::{Button, Link};
 use craft::ui::choice::{Checkbox, Radio, RadioGroup};
-use craft::ui::contract::{Bind, Entry, FieldLayout, Gap, Props as _, SaveKey, Scroll, Show as _, ShowContainer as _};
+use craft::ui::contract::{Bind, Entry, FieldLayout, Gap, Props as _, SaveKey, Show as _, ShowContainer as _};
 use craft::ui::dialog::Dialog;
 use craft::ui::display::{Elide, Shade, Text};
 use craft::ui::form::{Field, Help};
@@ -45,6 +45,7 @@ use crate::library::duplicates::{Duplicate, Outcome, PAGE as DUPLICATES};
 use crate::library::{Action, Library};
 use crate::look::SuiteLook;
 use crate::prefs::{FolderImport, FolderOrder, ImportPrefs, InLibrary, Layout, Prefs, SAMPLE_SIZES as SIZES, SamePlace, SampleAlign, ScrollSpeed};
+use crate::scrolls;
 use crate::startup::StartupPage;
 use crate::words::LibraryWords;
 
@@ -952,8 +953,8 @@ impl Pages<'_> {
             // too: the page then fits the window, and only the list scrolls.
             let shown = view_room(ui, &Env::of(ui), Axis::Y).unwrap_or(0.0);
             let room = (shown - PAGE_FOOT).max(LEAST_LIST);
-            let list = Stack::new().fill().room_height(room).scroll(Scroll::vertical()).label(words.duplicates_page.clone());
-            list.show(ui, |ui, _| {
+            let list = Stack::new().fill().room_height(room).label(words.duplicates_page.clone());
+            scrolls::nested(ui, list, Gap::Row, |ui| {
                 for duplicate in page.list.iter() {
                     Stack::new().id_salt(duplicate.id).gap(Gap::Tight).show(ui, |ui, _| {
                         Text::new(Label::from(duplicate.name.clone())).role(TypeRole::Heading).show(ui);
@@ -1021,7 +1022,7 @@ impl Pages<'_> {
                 FooterButton::new(cancel, DialogRole::Cancel),
             ])
             .show(ui, |ui, _| {
-                Stack::new().fill().scroll(Scroll::vertical()).show(ui, |ui, _| {
+                scrolls::nested(ui, Stack::new().fill(), Gap::Row, |ui| {
                     Text::new(words.duplicates_confirm_question.text(n, &shown)).role(TypeRole::Heading).show(ui);
                     Text::new(words.duplicates_confirm_from.text(n, &shown)).show(ui);
                     Stack::new().gap(Gap::None).show(ui, |ui, _| {

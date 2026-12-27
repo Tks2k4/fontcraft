@@ -10,7 +10,7 @@ use craft::egui::{Rect, Ui};
 use craft::i18n::{Direction, Format};
 use craft::ui::buttons::Link;
 use craft::ui::choice::Checkbox;
-use craft::ui::contract::{Bind, Entry, Gap, Pad, PaneEdge, Props as _, Scroll, ShellPane, Show as _, ShowContainer as _, Sizing, clicked};
+use craft::ui::contract::{Bind, Entry, Gap, PaneEdge, Props as _, ShellPane, Show as _, ShowContainer as _, Sizing, clicked};
 use craft::ui::display::{Shade, Text};
 use craft::ui::layout_components::{Row, Stack};
 use craft::ui::pickers::Select;
@@ -25,6 +25,7 @@ use craft_font_library::{Category, FacetCounts, LookCounts, LookRange, Measure, 
 use super::{Library, Place};
 use crate::filter_rows::{counted_row, radio_column};
 use crate::prefs::{self, Filters, LibraryView, ShowFonts};
+use crate::scrolls;
 use crate::words::LibraryWords;
 
 /// The Category rows in order, each with the categories ticking it asks for.
@@ -82,7 +83,7 @@ pub(super) fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords) {
     let languages = language_entries(&library.view.filters, &counts, format, words);
     let filters = &mut library.view.filters;
     let mut clear = false;
-    Stack::new().fill().pad(Pad::Regular).scroll(Scroll::vertical()).label(words.filters.clone()).show(ui, |ui, _| {
+    scrolls::padded(ui, Stack::new().fill().label(words.filters.clone()), Gap::Row, |ui| {
         Row::new().show(ui, |ui, _| {
             Text::new(words.filters.clone()).role(TypeRole::BodyStrong).show(ui);
             clear = clicked(&Link::new(words.clear_all_filters.clone()).enabled(filters.narrows()).show(ui));
