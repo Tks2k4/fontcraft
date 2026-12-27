@@ -25,7 +25,6 @@ craft::ui::words! {
     pub struct LibraryWords {
         sidebar: "fontLibrary.sidebar" = "Library sidebar";
         resize_sidebar: "fontLibrary.resizeSidebar" = "Resize sidebar";
-        sidebar_actions: "fontLibrary.sidebarActions" = "Library actions";
         places: "fontLibrary.places" = "Places";
         library: "fontLibrary.library" = "Library";
         all_fonts: "fontLibrary.allFonts" = "All Fonts";
@@ -337,7 +336,6 @@ craft::ui::words! {
         selection_bar: "fontLibrary.selectionBar" = "Selection";
         clear_selection: "fontLibrary.clearSelection" = "Clear";
         // The sidebar.
-        add: "fontLibrary.add" = "Add";
         // The details pane.
         details_tabs: "fontLibrary.detailsTabs" = "Details tabs";
         details_styles_tab: "fontLibrary.detailsStylesTab" = "Styles";

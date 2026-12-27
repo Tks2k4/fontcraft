@@ -14,17 +14,16 @@ use craft::i18n::Format;
 use craft::keymap::Mods;
 use craft::theme::variant::Tone;
 use craft::theme::{ColorTokens, Mix as _, Opacity, Rgba, Srgba, non_text_contrast_min, over};
-use craft::ui::bars::{Bar, BarKind};
-use craft::ui::buttons::Button;
+
 use craft::ui::contract::{
-    Access, Bind, BindMut, CollectionEvent, Common, Component, Cx, DropAt, DropKind, DropPlace, Edit as _, EditResponse, Gap, LeadSource, MeasureCx,
+    Access, Bind, BindMut, CollectionEvent, Common, Component, Cx, DropAt, DropKind, DropPlace, Edit as _, EditResponse, LeadSource, MeasureCx,
     OsFiles, PaintUi, Pointer as _, Props as _, Role, Show as _, ShowCollection as _, ShowContainer as _, Sizing, SpaceAction, Styled as _,
-    TooltipSpec, Trigger, commit_rename, request_rename,
+    TooltipSpec, commit_rename, request_rename,
 };
 use craft::ui::dialog::{DialogHost, PromptAnswer, PromptChoice, StandardPrompt};
 use craft::ui::display::Divider;
 use craft::ui::layout_components::Stack;
-use craft::ui::list::{LeadColumn, List, ListRow, OpenSet, RowInk};
+use craft::ui::list::{LeadColumn, List, ListRow, OpenSet, RowEvent, RowInk, TrailingFace, TrailingPart};
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::primitives::{IconSpec, PaintShape, StrokeWidth};
 use craft::ui::runtime::commands::{self, FireSource};
@@ -94,7 +93,7 @@ impl Row {
 /// What the sidebar keeps between frames.
 pub struct SidebarState {
     /// The open groups; sections start open, folders closed.
-    open: OpenSet<Row>,
+    pub(super) open: OpenSet<Row>,
     /// How active each group row's fonts are, for what they were counted from.
     activity: Option<(ActivityKey, Arc<Activity>)>,
     /// The sections the settings showed in the last pass.
@@ -266,8 +265,21 @@ impl DisplayOrder<Row> for Shown<'_> {
 
 impl ItemSource<Row> for Shown<'_> {}
 
-/// The command the row of the empty section `head` runs: the one that makes its first item.
-fn hint_head_command(head: Head) -> Option<LibraryCommand> {
+/// The plus button at the end of a section's title.
+const ADD: TrailingPart = TrailingPart::new(0);
+
+/// `row`, the title of the section `head`, with the button that makes another item of it, named as
+/// its command. While the user data can't be changed it is off, and says why.
+fn with_add<'a>(row: ListRow<'a>, ctx: &Context, head: Head, writable: bool, words: &LibraryWords) -> ListRow<'a> {
+    let Some(command) = head_command(head) else { return row };
+    let label = commands::resolve(ctx, command).label.to_string();
+    let name = if writable { label } else { format!("{label}. {}", read_only_reason(head, words).as_str()) };
+    row.trailing_part(ADD, TrailingFace::Icon(IconSpec::from(IconId::new("plus"))), Label::from(name)).part_enabled(ADD, writable)
+}
+
+/// The command that makes an item of the section `head`: run by the row of an empty section, else
+/// by the button in its title.
+fn head_command(head: Head) -> Option<LibraryCommand> {
     match head {
         Head::Collections => Some(LibraryCommand::NewCollection),
         Head::SmartFilters => Some(LibraryCommand::NewSmartFilter),
@@ -277,10 +289,15 @@ fn hint_head_command(head: Head) -> Option<LibraryCommand> {
     }
 }
 
+/// Why nothing can be added to the section `head` while the user data is read only.
+fn read_only_reason(head: Head, words: &LibraryWords) -> &Label {
+    if head == Head::SmartFilters { &words.smart_read_only } else { &words.marks_read_only }
+}
+
 /// The row of the empty section `head`: its command's label and icon, and why it is off while the
 /// user data can't be changed.
 fn hint_row<'a>(ctx: &Context, head: Head, writable: bool, words: &LibraryWords) -> ListRow<'a> {
-    let Some(command) = hint_head_command(head) else { return ListRow::new(Label::Empty) };
+    let Some(command) = head_command(head) else { return ListRow::new(Label::Empty) };
     let command = commands::resolve(ctx, command);
     let mut row = ListRow::new(Label::from(command.label.to_string()));
     if let Some(icon) = &command.icon {
@@ -289,7 +306,7 @@ fn hint_row<'a>(ctx: &Context, head: Head, writable: bool, words: &LibraryWords)
     if writable {
         return row.ink(RowInk::Accent);
     }
-    let why = if head == Head::SmartFilters { &words.smart_read_only } else { &words.marks_read_only };
+    let why = read_only_reason(head, words);
     row.enabled(false).tooltip(TooltipSpec::new(why.clone()).disabled_text(why.clone()))
 }
 
@@ -315,9 +332,18 @@ fn hint_command<E>(events: &[CollectionEvent<Row, E>], press: &PressState, click
             _ => return None,
         };
         match key {
-            Row::Hint(head) => hint_head_command(*head),
+            Row::Hint(head) => head_command(*head),
             _ => None,
         }
+    })
+}
+
+/// The command the `events` of a pass ask of the plus button in a section's title. The second click
+/// of a double click asks for nothing.
+fn add_command(events: &[CollectionEvent<Row, RowEvent>]) -> Option<LibraryCommand> {
+    events.iter().find_map(|event| match event {
+        CollectionEvent::Item(Row::Head(head), RowEvent::Trailing { part, clicks, .. }) if *part == ADD && *clicks <= 1 => head_command(*head),
+        _ => None,
     })
 }
 
@@ -563,7 +589,7 @@ fn root_id(library: &Library, path: &Path) -> Option<MarkId> {
     library.marks().data().folders.iter().find(|f| f.path == path).map(|f| f.id)
 }
 
-/// Fills the sidebar: the tree, then the Add menu under it.
+/// Fills the sidebar with the tree.
 pub fn show(ui: &mut Ui, library: &mut Library) {
     let words = Env::of(ui).words::<LibraryWords>().clone();
     library.refresh_sources(&words);
@@ -571,6 +597,8 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
     let env = Env::of(ui);
     let format = env.format();
     let rows = entries(library, &counts, &words);
+    // An empty section offers its command in a row of its own, any other one in its title.
+    let empty: Vec<Head> = rows.iter().filter_map(|e| if let Row::Hint(head) = e.key { Some(head) } else { None }).collect();
     let groups: Vec<Row> = rows.iter().filter(|e| e.group).map(|e| e.key.clone()).collect();
     let activity = activity(library);
     let refused = library.activation.refused(&words);
@@ -633,8 +661,11 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
                 if entry.group {
                     row = row.group(library.sidebar.open.is_open(key));
                 }
-                if matches!(key, Row::Head(_)) {
+                if let Row::Head(head) = key {
                     row = row.role(TypeRole::SectionCaption);
+                    if !empty.contains(head) {
+                        row = with_add(row, &ctx, *head, writable, &words);
+                    }
                 }
                 if entry.unavailable {
                     row = row.ink(RowInk::Muted).trailing(words.unavailable.clone());
@@ -661,7 +692,8 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
         // A run that only measures the sidebar reads the same press as the run after it.
         if !measure::active(ui.ctx()) {
             let press = pointer::press_state(ui.ctx());
-            if writable && let Some(command) = hint_command(&out.events, &press, library.sidebar.clicks) {
+            let asked = add_command(&out.events).or_else(|| hint_command(&out.events, &press, library.sidebar.clicks));
+            if writable && let Some(command) = asked {
                 library.run(ui.ctx(), command, FireSource::Menu);
             }
             if let Some(start) = press.press {
@@ -770,14 +802,6 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
             _ => {}
         }
         marks_ui::sidebar_menu(ui, library, &words, out.menu.as_ref(), &out.response);
-        Bar::new(words.sidebar_actions.clone(), BarKind::Tool).tab_stops().gap(Gap::Item).wrap().show(ui, |ui, _| {
-            let opener = Button::new(words.add.clone()).show(ui);
-            Menu::new(words.add.clone()).opened_by(&opener.response, Trigger::Click).show(ui, |ui, _| {
-                for command in [LibraryCommand::AddFolder, LibraryCommand::NewCollection, LibraryCommand::NewTag, LibraryCommand::NewSmartFilter] {
-                    MenuItem::command(command).show(ui);
-                }
-            });
-        });
     });
 }
 
