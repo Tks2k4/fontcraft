@@ -7359,6 +7359,13 @@ fn an_empty_section_s_row_names_its_command_and_a_click_runs_it_and_the_row_goes
     assert!(!seen(&fx).iter().any(|text| text.starts_with("Add ›")), "no row explains where the command is: {:?}", seen(&fx));
     let (add, _) = sidebar_row(&fx, "Add Folder").expect("the title of Folders has the button");
     assert_eq!(fx.tree().role_of(add.node), Some(Role::BUTTON), "a library with a folder offers no Add Folder row");
+    let tree = fx.tree();
+    let rows: Vec<_> = tree
+        .keys()
+        .into_iter()
+        .filter(|&key| tree.name_of(key).is_some_and(|name| name.starts_with("Add Folder")) && tree.role_of(key) != Some(Role::BUTTON))
+        .collect();
+    assert!(rows.is_empty(), "a library with a folder offers no Add Folder row: {:?}", seen(&fx));
 
     let (row, _) = sidebar_row(&fx, "New Collection").expect("the row is shown");
     let at = row.rect.center();
@@ -7558,6 +7565,15 @@ fn a_section_with_an_item_adds_the_next_one_from_its_title_and_an_empty_one_from
     fx.key(Key::Escape, Modifiers::NONE).settle();
     fx.advance(2.0 * MULTI_CLICK_TIME).settle();
 
+    // A closed empty section hides its row, so its title has the button.
+    let tags = sidebar::Row::Head(sidebar::Head::Tags);
+    shared.borrow_mut().as_mut().expect("open").sidebar.open.set(&tags, false);
+    fx.settle();
+    assert!(title_button(&fx, "New Tag").is_some(), "a closed empty section has the button: {:?}", seen(&fx));
+    shared.borrow_mut().as_mut().expect("open").sidebar.open.set(&tags, true);
+    fx.settle();
+    assert!(title_button(&fx, "New Tag").is_none(), "an open empty section has its row only");
+
     // In a closed section, which opens to show it.
     let (before, _) = made(&shared);
     let title = sidebar::Row::Head(sidebar::Head::Collections);
@@ -7569,6 +7585,13 @@ fn a_section_with_an_item_adds_the_next_one_from_its_title_and_an_empty_one_from
     assert_eq!(made(&shared), (before + 1, 0), "and it makes a collection");
     assert!(sidebar_row(&fx, "Posters").is_some(), "the section is open again");
     fx.key(Key::Escape, Modifiers::NONE).settle();
+
+    // A folder added while Folders is closed opens it.
+    let folders = sidebar::Row::Head(sidebar::Head::Folders);
+    let other = temp_folder("title-add-other");
+    shared.borrow_mut().as_mut().expect("open").sidebar.open.set(&folders, false);
+    shared.borrow_mut().as_mut().expect("open").add_folders(vec![other.0.clone()]);
+    assert!(shared.borrow().as_ref().expect("open").sidebar.open.is_open(&folders), "the section shows the new folder");
 
     // Read only, the button is off.
     let damaged =

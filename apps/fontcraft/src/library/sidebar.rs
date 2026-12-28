@@ -273,12 +273,13 @@ const ADD: TrailingPart = TrailingPart::new(0);
 fn with_add<'a>(row: ListRow<'a>, ctx: &Context, head: Head, writable: bool, words: &LibraryWords) -> ListRow<'a> {
     let Some(command) = head_command(head) else { return row };
     let label = commands::resolve(ctx, command).label.to_string();
-    let name = if writable { label } else { format!("{label}. {}", read_only_reason(head, words).as_str()) };
+    // A label that ends in an ellipsis would read "…." before the reason.
+    let name = if writable { label } else { format!("{}. {}", label.trim_end_matches('…'), read_only_reason(head, words).as_str()) };
     row.trailing_part(ADD, TrailingFace::Icon(IconSpec::from(IconId::new("plus"))), Label::from(name)).part_enabled(ADD, writable)
 }
 
-/// The command that makes an item of the section `head`: run by the row of an empty section, else
-/// by the button in its title.
+/// The command that makes an item of the section `head`: run by the row of an empty section that
+/// is open, else by the button in its title.
 fn head_command(head: Head) -> Option<LibraryCommand> {
     match head {
         Head::Collections => Some(LibraryCommand::NewCollection),
@@ -597,8 +598,6 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
     let env = Env::of(ui);
     let format = env.format();
     let rows = entries(library, &counts, &words);
-    // An empty section offers its command in a row of its own, any other one in its title.
-    let empty: Vec<Head> = rows.iter().filter_map(|e| if let Row::Hint(head) = e.key { Some(head) } else { None }).collect();
     let groups: Vec<Row> = rows.iter().filter(|e| e.group).map(|e| e.key.clone()).collect();
     let activity = activity(library);
     let refused = library.activation.refused(&words);
@@ -606,6 +605,9 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
     let shown_rows = Shown { rows: shown(&rows, &library.sidebar.open), activity: &activity, writable };
     // The view of the dot pressed this pass, with what it asks for: on, or off.
     let pressed: Cell<Option<(View, bool)>> = Cell::new(None);
+    // An empty section offers its command in a row of its own while that row is on screen, and in
+    // its title otherwise: a closed one hides the row.
+    let empty: Vec<Head> = shown_rows.rows.iter().filter_map(|e| if let Row::Hint(head) = e.key { Some(head) } else { None }).collect();
     let shown_row = shown_row(library, &shown_rows.rows);
     library.sidebar.row_shown = shown_rows.rows.iter().any(|entry| entry.key == shown_row).then(|| library.place.clone());
     let mut selection = Selection::single(shown_row.clone());
