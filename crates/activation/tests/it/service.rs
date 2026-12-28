@@ -191,11 +191,11 @@ fn sound(mut entry: FileEntry) -> FileEntry {
     entry
 }
 
-/// `entry`, of one face, as a collection with the face `id` without a PostScript name before it.
+/// `entry`, of one face, as a collection with the face `id` before it.
 fn with_first(entry: &FileEntry, id: FaceId) -> FileEntry {
     let mut entry = entry.clone();
     let mut first = entry.faces[0].clone();
-    (first.id, first.postscript_name) = (id, None);
+    (first.id, first.postscript_name) = (id, Some("First".into()));
     entry.faces[0].index = 1;
     entry.faces.insert(0, first);
     entry
