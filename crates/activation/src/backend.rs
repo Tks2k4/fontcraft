@@ -108,8 +108,8 @@ impl std::error::Error for OsError {}
 /// Every call is idempotent: registering a file that is already registered is a no-op (or a
 /// refresh), and unregistering an artifact that is not registered, or no longer ours, succeeds
 /// without touching anything. A failed `register` leaves nothing registered for that job.
-/// Results come back in the order of the input.
-pub trait OsFonts: Send {
+/// Results come back in the order of the input. [`OsFonts::refresh`] may run while another call does.
+pub trait OsFonts: Send + Sync {
     /// The artifact `register` makes for `job`, worked out without changing the system, so the
     /// ledger can name it before the call.
     fn artifact(&self, job: &FileJob) -> Result<Artifact, OsError>;
@@ -146,7 +146,7 @@ pub fn for_this_system() -> Box<dyn OsFonts> {
 }
 
 /// A backend shared with the code that made it (a test that inspects a [`crate::Fake`]).
-impl<T: OsFonts + Sync + ?Sized> OsFonts for std::sync::Arc<T> {
+impl<T: OsFonts + ?Sized> OsFonts for std::sync::Arc<T> {
     fn artifact(&self, job: &FileJob) -> Result<Artifact, OsError> {
         (**self).artifact(job)
     }

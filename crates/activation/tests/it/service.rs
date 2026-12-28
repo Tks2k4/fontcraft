@@ -1631,6 +1631,8 @@ struct SlowNotice {
     os: Arc<Fake>,
     go: Mutex<std::sync::mpsc::Receiver<()>>,
     waited_out: Arc<std::sync::atomic::AtomicBool>,
+    /// A notice has begun.
+    began: Arc<AtomicBool>,
 }
 
 impl craft_font_activation::OsFonts for SlowNotice {
@@ -1647,6 +1649,7 @@ impl craft_font_activation::OsFonts for SlowNotice {
         self.os.is_registered(artifact)
     }
     fn refresh(&self) {
+        self.began.store(true, Ordering::SeqCst);
         if self.go.lock().unwrap().recv_timeout(Duration::from_secs(5)).is_err() {
             self.waited_out.store(true, std::sync::atomic::Ordering::SeqCst);
         }
@@ -1667,7 +1670,7 @@ fn a_deactivation_shows_before_the_system_s_programs_are_told() {
     let h = hack.faces[0].id;
     let (go, gate) = std::sync::mpsc::channel();
     let waited_out = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let os = SlowNotice { os: Arc::new(Fake::default()), go: Mutex::new(gate), waited_out: Arc::clone(&waited_out) };
+    let os = SlowNotice { os: Arc::new(Fake::default()), go: Mutex::new(gate), waited_out: Arc::clone(&waited_out), began: Arc::default() };
     let config = Config {
         dir: setup.dir(),
         os: Box::new(os),
@@ -1685,6 +1688,81 @@ fn a_deactivation_shows_before_the_system_s_programs_are_told() {
         go.send(()).unwrap();
         assert!(service.wait_idle(WAIT), "the worker did not finish");
         assert!(!waited_out.load(std::sync::atomic::Ordering::SeqCst), "{shown:?} showed only after the notice gave up waiting");
+    }
+}
+
+/// A font activated and deactivated right after shows as off while the system's programs are still
+/// being told of the activation. They are told of the deactivation too before the app is gone,
+/// whether or not it deactivates every font as it quits.
+#[test]
+fn a_deactivation_right_after_an_activation_does_not_wait_for_the_notice_of_it() {
+    for quits_off in [false, true] {
+        let setup = Setup::new("svc-notice-next");
+        let mut hack = setup.font("Hack-Regular.ttf", HACK_REGULAR);
+        hack.check = Some(Check::Ok);
+        let h = hack.faces[0].id;
+        let (go, gate) = channel();
+        let (waited_out, began) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let fake = Arc::new(Fake::default());
+        let os = SlowNotice { os: Arc::clone(&fake), go: Mutex::new(gate), waited_out: Arc::clone(&waited_out), began: Arc::clone(&began) };
+        let config = Config {
+            dir: setup.dir(),
+            os: Box::new(os),
+            catalog: Catalog::of_files(Vec::new()),
+            places: Places { os: Os::Unix, shipped: Vec::new(), store: None },
+            link_dir: None,
+            snapshot: setup.snapshot(vec![hack]),
+        };
+        let service = ActivationService::start(config, Arc::new(|| {}));
+        assert!(service.wait_idle(WAIT), "the worker did not start");
+
+        service.send(Request::Activate(vec![h]));
+        wait_for(&service, |state| *state.face(h) == FaceState::Active && began.load(Ordering::SeqCst));
+        service.send(Request::Deactivate(vec![h]));
+        wait_for(&service, |state| *state.face(h) == FaceState::Inactive);
+        assert!(!waited_out.load(Ordering::SeqCst) && !fake.calls().contains(&Call::Refresh), "the first notice still waits");
+        let programs_answer = std::thread::spawn(move || {
+            for _ in 0..2 {
+                std::thread::sleep(Duration::from_millis(200));
+                let _ = go.send(());
+            }
+        });
+        assert!(service.quit(quits_off), "every font is off");
+        drop(service);
+        let told = fake.calls().iter().filter(|call| **call == Call::Refresh).count();
+        assert_eq!(told, 2, "deactivates all as it quits: {quits_off}");
+        programs_answer.join().unwrap();
+    }
+}
+
+/// An activation that waits for a scan of the installed fonts is given up once all of its faces are
+/// deactivated again, and only then: a face not among them is still activated after the scan.
+#[test]
+fn an_activation_is_given_up_when_its_fonts_are_deactivated_while_it_waits_for_a_scan() {
+    for (name, off, kept) in [("both", &[0, 1][..], false), ("one", &[0], true)] {
+        let mut setup = Setup::new("svc-give-up");
+        let files = [setup.font("Hack-Regular.ttf", HACK_REGULAR), setup.font("Ubuntu-Light.ttf", UBUNTU_LIGHT)];
+        let faces = [files[0].faces[0].id, files[1].faces[0].id];
+        let os = Arc::new(Fake::default());
+        let (held, catalog) = HeldScans::over(&mut setup, &os);
+        let service = setup.start_over(files.to_vec(), &os, catalog);
+
+        // The activation scans the fonts itself.
+        held.hold.store(true, Ordering::SeqCst);
+        held.touch();
+        service.send(Request::Activate(faces.to_vec()));
+        held.wait_listed();
+        service.send(Request::Deactivate(off.iter().map(|&at| faces[at]).collect()));
+        if !kept {
+            wait_at_most(Duration::from_secs(5), &service, |state| faces.iter().all(|face| *state.face(*face) == FaceState::Inactive));
+            assert_eq!(registrations(&os), 0, "{name}: nothing was registered");
+        }
+        held.go.send(()).unwrap();
+        assert!(service.wait_idle(WAIT), "{name}: the scan ends");
+        assert_eq!(service.state().face(faces[0]), &FaceState::Inactive, "{name}");
+        assert_eq!(*service.state().face(faces[1]) == FaceState::Active, kept, "{name}");
+        run(&service, Request::Activate(faces.to_vec()));
+        assert!(faces.iter().all(|face| *service.state().face(*face) == FaceState::Active), "{name}: both can be activated again");
     }
 }
 
