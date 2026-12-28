@@ -11,6 +11,7 @@ pub mod face;
 pub mod facts;
 mod feature_samples;
 pub mod id;
+mod naming;
 mod parallel;
 pub mod scan;
 pub mod service;
@@ -27,10 +28,11 @@ pub mod query;
 pub use activity::{ActivationIndex, FaceActivity, FamilyActivity};
 pub use check::{Check, Issue, check};
 pub use coverage::Coverage;
-pub use face::{FaceCopy, FaceFlags, FaceRecord, FamilyKey, Origin, Origins, ScannedFace};
+pub use face::{FaceCopy, FaceFlags, FaceRecord, FamilyKey, Origin, Origins, ScannedFace, full_name};
 pub use facts::{ColourFacts, FaceFacts, Feature, Heights};
 pub use id::{FaceId, FileKey, Stamp};
 pub use marks::{MarkId, MarksError, MarksIndex, MarksStore};
+pub use naming::plain_copy;
 pub use query::{
     ACTIVATION, Counts, FacetCounts, LookCounts, LookRange, Problem, Property, QueryEngine, RECENT_DAYS, Request, Results, SearchProblem,
     SidebarItem, Sort, Source, Standing, View, Warning,

@@ -9,10 +9,10 @@ use craft::font_catalog::{Catalog, FaceInfo, FontData, Limits, Source, read_face
 use serde::{Deserialize, Serialize};
 
 use crate::check::{self, Check};
-use crate::face::ScannedFace;
+use crate::face::{FaceFlags, ScannedFace};
 use crate::id::{FileKey, ReadAt, Sfnt, Stamp};
 use crate::traits;
-use crate::unnamed::{name_by_file, with_unnamed};
+use crate::unnamed::{is_unnamed, name_by_file, with_unnamed};
 use crate::webfont::{WebFont, font_bytes};
 
 /// How deep a walk goes below a library folder.
@@ -29,7 +29,7 @@ pub struct FileEntry {
     /// Its faces' [`ScannedFace::traits`] are filled in: [`analyze_file`] ran on it, or there was
     /// nothing to analyze.
     pub analyzed: bool,
-    /// What [`crate::check`] found in the file; `None` until it is analyzed, and for a suitcase
+    /// What [`crate::check`] found in the file, for a web font as [`Check::for_web_font`] has it; `None` until it is analyzed, and for a suitcase
     /// or a file with no readable font.
     pub check: Option<Check>,
 }
@@ -115,16 +115,32 @@ pub fn analyze_file(entry: &FileEntry) -> Option<FileEntry> {
     }
     let path = &entry.key.path;
     let data = font_bytes(path).ok()?;
+    let web = WebFont::of_file(path).is_some();
     if Stamp::at(path) != Some(entry.key.stamp) {
         return None;
     }
     let faces = entry.faces.iter().map(|face| ScannedFace { traits: traits::analyze(&data, face.index, face), ..face.clone() }).collect();
-    Some(FileEntry { key: entry.key.clone(), faces, analyzed: true, check: Some(check::check(&data)) })
+    let check = check::check(&data);
+    Some(FileEntry { key: entry.key.clone(), faces, analyzed: true, check: Some(if web { check.for_web_font() } else { check }) })
 }
 
 /// The faces `infos` names of the font file or collection `font` reads, and those without a family
 /// name, named after the file at `path`.
 fn faces_of(font: &mut impl ReadAt, infos: Vec<FaceInfo>, path: &Path) -> Vec<ScannedFace> {
+    let mut faces = faces_as_named(font, infos);
+    name_by_file(&mut faces, path);
+    faces
+}
+
+/// The faces of the plain font or collection `font`, those without a family name not named yet
+/// ([`name_by_file`]).
+pub(crate) fn plain_faces(font: &[u8]) -> Vec<ScannedFace> {
+    // The catalog only reads the faces of the bytes here; it scans nothing.
+    let infos = Catalog::of_files(Vec::new()).add_bytes(font.to_vec(), Source::User, &Limits::default()).unwrap_or_default();
+    faces_as_named(&mut &*font, infos)
+}
+
+fn faces_as_named(font: &mut impl ReadAt, infos: Vec<FaceInfo>) -> Vec<ScannedFace> {
     let infos = with_unnamed(font, infos);
     let mut read: Option<(u32, Option<Sfnt>)> = None;
     let mut faces = Vec::with_capacity(infos.len());
@@ -137,7 +153,6 @@ fn faces_of(font: &mut impl ReadAt, infos: Vec<FaceInfo>, path: &Path) -> Vec<Sc
         let id = sfnt.face_id(&info.variations, info.postscript_name.as_deref());
         faces.push(ScannedFace::new(info, id, sfnt.name_table()));
     }
-    name_by_file(&mut faces, path);
     faces
 }
 
@@ -150,9 +165,12 @@ fn web_font_faces(path: &Path) -> Vec<ScannedFace> {
             return Vec::new();
         }
     };
-    // The catalog only reads the faces of the bytes here; it scans nothing.
-    let infos = Catalog::of_files(Vec::new()).add_bytes(data.clone(), Source::User, &Limits::default()).unwrap_or_default();
-    faces_of(&mut data.as_slice(), infos, path)
+    let mut faces = plain_faces(&data);
+    for face in &mut faces {
+        face.flags = face.flags.with(FaceFlags::FILE_NAMED, is_unnamed(face));
+    }
+    name_by_file(&mut faces, path);
+    faces
 }
 
 /// A suitcase font's faces, each identified by the bytes of its `sfnt` resource.

@@ -773,24 +773,24 @@ impl Worker {
                 let marked = |entry: &Arc<FileEntry>| Stamp::at(path).is_some_and(|now| now.outdated() == entry.key.stamp);
                 files.get(path).is_some_and(marked) && !readable(path)
             };
-            let read = parallel::map(some, &stop, |path| if keeps(path) { Read::Kept } else { scan::read_file(path).map_or(Read::Gone, Read::Fonts) });
+            let read = parallel::map(some, &stop, |path| if keeps(path) { FileRead::Kept } else { scan::read_file(path).map_or(FileRead::Gone, FileRead::Fonts) });
             let Some(read) = read else { return };
             for (path, read) in some.iter().zip(read) {
                 match read {
-                    Read::Kept => {
+                    FileRead::Kept => {
                         if self.unread.insert(path.clone()) {
                             log::warn!("{}: can't be read now; keeping its fonts as last read", path.display());
                         }
                         continue;
                     }
-                    Read::Fonts(entry) => {
+                    FileRead::Fonts(entry) => {
                         if !entry.analyzed {
                             self.queue_analysis(path.clone());
                         }
                         self.files.insert(path.clone(), Arc::new(entry));
                         self.settling.insert(path.clone(), Instant::now());
                     }
-                    Read::Gone => {
+                    FileRead::Gone => {
                         self.files.remove(path);
                     }
                 }
@@ -982,7 +982,7 @@ impl Worker {
 }
 
 /// What reading a file came to.
-enum Read {
+enum FileRead {
     /// It can't be read now, and its entry stays.
     Kept,
     Fonts(FileEntry),

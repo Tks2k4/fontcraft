@@ -307,10 +307,11 @@ fn stays_without(going: &BTreeSet<PathBuf>) -> impl Fn(&FileKey) -> bool {
 /// is another file, and the same byte for byte or, when the library lists `all` the fonts of `going`,
 /// one whose fonts are all checked and whole.
 fn keeps_fonts_of(kept: &Path, going: &Path, all: bool) -> io::Result<bool> {
+    let web = WebFont::of_file(kept).is_some();
     let sound = |font: Vec<u8>| {
         // `check` looks at no font past these.
         let checked = fonts_in(&font).is_some_and(|fonts| fonts <= check::MAX_FACES);
-        let found = check(&font);
+        let found = if web { check(&font).for_web_font() } else { check(&font) };
         checked && !found.is_damaged() && !found.issues().iter().any(|issue| matches!(issue, Issue::ChecksumMismatch(_)))
     };
     if is_same_file(kept, going)? {

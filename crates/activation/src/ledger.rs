@@ -148,10 +148,11 @@ fn readable_checks<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<
 pub struct Choice {
     /// The face activated.
     pub face: FaceId,
-    /// The installed file it conflicts with.
+    /// The installed file it conflicts with, or the name of a kind of font
+    /// ([`crate::conflicts::generic_choice`]).
     #[serde(with = "path_text")]
     pub path: PathBuf,
-    /// That file's sha256: a new version of it asks again.
+    /// That file's sha256: a new version of it asks again. Empty for the name of a kind.
     pub sha256: String,
     /// Fields of a later version.
     #[serde(flatten)]

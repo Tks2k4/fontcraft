@@ -2,11 +2,12 @@
 //! it holds is written to the activation folder's [`FOLDER`], in a folder named by the web font's
 //! sha256, and that file is registered in its place. The ledger names the web font, its sha256
 //! and the artifact made for the plain font, so the identity checks read the user's file, and the
-//! plain font goes when no ledger entry's artifact names it any more.
+//! plain font goes when no ledger entry's artifact names it any more. A web font short of names
+//! gets them in its plain font ([`plain_copy`]), the same ones each time it is written.
 
 use std::path::{Path, PathBuf};
 
-use craft_font_library::{WebFont, plain_extension, read_font_file, unpack};
+use craft_font_library::{WebFont, plain_copy, plain_extension, read_font_file};
 
 use crate::backend::{FileJob, OsError};
 use crate::journal::sha256_bytes;
@@ -30,7 +31,7 @@ pub(crate) fn os_job(dir: &Path, job: &FileJob) -> Result<FileJob, OsError> {
     if sha256_bytes(&data) != job.sha256 {
         return Err(OsError::Failed("the file changed while it was being activated".into()));
     }
-    let font = unpack(data).map_err(|e| OsError::Damaged(e.to_string()))?;
+    let font = plain_copy(data, &job.path).map_err(|e| OsError::Damaged(e.to_string()))?;
     let stem = job.path.file_stem().map_or_else(|| "font".into(), |s| s.to_string_lossy());
     let path = dir.join(FOLDER).join(&job.sha256).join(format!("{stem}.{}", plain_extension(&font)));
     if std::fs::read(&path).ok().as_deref() != Some(font.as_slice()) {
