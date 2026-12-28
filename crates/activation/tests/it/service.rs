@@ -1800,3 +1800,25 @@ fn a_web_font_is_activated_as_its_unpacked_plain_font_which_deactivating_removes
     assert!(os.registered().is_empty());
     assert!(!plain.exists(), "the plain font goes with its registration");
 }
+
+/// The activation folder can move with its app: the unpacked plain font is then gone while the
+/// system still lists it, and the font loads nothing. The next start unpacks it again.
+#[test]
+fn a_web_font_whose_unpacked_file_is_gone_is_unpacked_again_at_the_next_start() {
+    let setup = Setup::new("svc-woff-moved");
+    let entry = setup.font("Hack-Regular.woff", &woff(HACK_REGULAR));
+    let face = entry.faces[0].id;
+    let os = Arc::new(Fake::default());
+    let service = setup.start(vec![entry.clone()], &os);
+    run(&service, Request::Activate(vec![face]));
+    let plain = os.registered().into_iter().next().expect("the font is registered").file().to_path_buf();
+    drop(service);
+
+    std::fs::remove_file(&plain).expect("the unpacked font goes");
+    assert_eq!(os.registered().len(), 1, "the system still lists it");
+    let service = setup.start(vec![entry], &os);
+    assert_eq!(service.state().face(face), &FaceState::Active);
+    let registered: Vec<Artifact> = os.registered().into_iter().collect();
+    assert_eq!(registered.len(), 1, "{registered:?}");
+    assert!(registered[0].file().exists(), "the registered file is there again");
+}

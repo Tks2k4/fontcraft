@@ -583,6 +583,13 @@ impl FontsPanel {
         self.downloads_switch = show;
     }
 
+    /// Whether the panel copies the store's shared families into the OS user font folder when it is first shown. A
+    /// host whose store travels between computers turns it off; an install or "Make available to all apps" still copies.
+    pub fn share_at_start(&mut self, share: bool) {
+        // `shared_at_start` says the start-up copy is done (or not wanted).
+        self.shared_at_start = !share;
+    }
+
     /// The panel's own settings: the sample text, preset and size, and whether the downloads note was closed.
     #[cfg(test)]
     pub fn settings(&self) -> &FontsPanelSettings {

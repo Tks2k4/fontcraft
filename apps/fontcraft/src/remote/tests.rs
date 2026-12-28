@@ -410,6 +410,25 @@ fn each_family_keeps_its_system_fonts_choice_across_starts() {
     assert_eq!(again.store.calls().len(), 2);
 }
 
+#[test]
+fn a_panel_that_does_not_share_at_start_copies_nothing_until_asked() {
+    // Ubuntu, installed by an earlier run with no copy in the system's fonts folder: where the store
+    // travels with the app, the system on this computer has none of its files.
+    let root = root("os-no-start-copy");
+    let store_dir = root.join("store");
+    std::fs::create_dir_all(store_dir.join("Ubuntu")).unwrap();
+    std::fs::write(store_dir.join("Ubuntu/Ubuntu-Light.ttf"), epaint_default_fonts::UBUNTU_LIGHT).unwrap();
+    let store = Arc::new(FakeStore::new(store_dir, HashMap::new()));
+    let mut panel = FontsPanel::new(Options::new(catalog(&root), store.clone(), Ok(index())));
+    panel.share_at_start(false);
+    let mut rig = show(panel, store, host_with(Arc::new(MemorySections::default()), Arc::new(InlineJobs)));
+    assert!(rig.store.calls().is_empty(), "nothing is copied at start");
+
+    rig.open("Ubuntu");
+    rig.click("Make available to all apps");
+    assert_eq!(rig.store.calls(), [Call::MakeAvailable("Ubuntu".into())]);
+}
+
 /// A single click on a card's name area opens its details; a click on its Install control does only its own thing.
 #[test]
 fn a_single_click_on_a_card_opens_its_details() {
