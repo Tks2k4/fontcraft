@@ -185,6 +185,60 @@ fn a_shared_file_stays_registered_until_its_last_wanted_face_goes() {
     assert!(os.registered().is_empty());
 }
 
+/// A face the library lists only later in an active file, before the one that is active: it shows
+/// as the system has it, and can be turned on, without a system call. When the content changes
+/// later, the active face stays active under its new id.
+#[test]
+fn a_face_listed_later_in_an_active_file_joins_its_record() {
+    let setup = Setup::new("svc-later-face");
+    let sound = |mut entry: FileEntry| {
+        entry.check = Some(Check::Ok);
+        entry
+    };
+    let with_first = |entry: &FileEntry, id: FaceId| {
+        let mut entry = entry.clone();
+        let mut first = entry.faces[0].clone();
+        (first.id, first.postscript_name) = (id, None);
+        entry.faces[0].index = 1;
+        entry.faces.insert(0, first);
+        entry
+    };
+    let before = sound(setup.font("Pair.ttc", HACK_REGULAR));
+    let (a, b) = (before.faces[0].id, FaceId(u128::MAX - 1));
+    let after = with_first(&before, b);
+    let os = Arc::new(Fake::default());
+    let service = setup.start(vec![before.clone()], &os);
+    run(&service, Request::Activate(vec![a]));
+    let record = || setup.ledger().files[0].faces.clone();
+
+    // An entry that isn't of the file as it is, and one of a file that couldn't be read.
+    let mut outdated = after.clone();
+    outdated.key.stamp.platform[3] = u64::MAX;
+    let mut unread = before;
+    unread.faces.clear();
+    for entry in [outdated, unread] {
+        run(&service, Request::LibraryChanged(setup.snapshot(vec![entry]), setup.status(false)));
+        assert_eq!(service.state().face(a), &FaceState::Active);
+        assert_eq!(record(), [a]);
+    }
+
+    run(&service, Request::LibraryChanged(setup.snapshot(vec![after]), setup.status(false)));
+    let state = service.state();
+    assert_eq!((state.face(a), state.face(b)), (&FaceState::Active, &FaceState::Implied));
+    assert_eq!(record(), [b, a]);
+    run(&service, Request::Activate(vec![b]));
+    assert_eq!(service.state().face(b), &FaceState::Active);
+    run(&service, Request::Deactivate(vec![b]));
+    assert_eq!(service.state().face(b), &FaceState::Implied);
+    assert_eq!(registrations(&os), 1);
+    assert!(!os.calls().iter().any(|c| matches!(c, Call::Unregister(_))));
+
+    let changed = with_first(&sound(setup.font("Pair.ttc", &edited(HACK_REGULAR))), FaceId(u128::MAX - 2));
+    let new = changed.faces[1].id;
+    run(&service, Request::LibraryChanged(setup.snapshot(vec![changed]), setup.status(false)));
+    assert_eq!(service.state().face(new), &FaceState::Active);
+}
+
 #[test]
 fn quick_toggles_end_in_the_last_state() {
     let setup = Setup::new("svc-toggle");

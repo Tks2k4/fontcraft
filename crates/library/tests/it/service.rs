@@ -65,6 +65,48 @@ fn an_unusable_cache_is_read_again_and_written_anew() {
     }
 }
 
+/// Gives the index at `path` the version whose files were read without unnamed fonts.
+fn make_version_10(path: &Path) {
+    let mut bytes = std::fs::read(path).unwrap();
+    bytes[8..12].copy_from_slice(&10u32.to_le_bytes());
+    std::fs::write(path, bytes).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_to_read_again_that_cannot_be_read_keeps_its_fonts_until_it_can() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let tmp = TempDir::new();
+    let font = tmp.write("fonts/Hack-Regular.otc", HACK_REGULAR);
+    let roots = vec![tmp.0.join("fonts")];
+    let path = tmp.0.join("cache").join(cache::FILE_NAME);
+    {
+        let (library, wakes) = start(roots.clone(), Some(&path));
+        wait_for(&library, &wakes, has_hack);
+    }
+    let allow = |mode: u32| std::fs::set_permissions(&font, std::fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o000);
+    // The system's administrator may read it all the same.
+    if std::fs::File::open(&font).is_ok() {
+        return;
+    }
+    // The file is as it was when the index was saved.
+    let mut index = cache::read(&path).unwrap();
+    index.files[0].key.stamp = Stamp::at(&font).unwrap();
+    cache::write(&path, &index).unwrap();
+    make_version_10(&path);
+
+    let (library, wakes) = start(roots, Some(&path));
+    let is_read = |s: &Snapshot| s.files.iter().any(|f| Stamp::at(&font) == Some(f.key.stamp));
+    library.rescan();
+    let unread = wait_for(&library, &wakes, |_| !library.rescanning());
+    assert!(has_hack(&unread) && !is_read(&unread));
+    allow(0o644);
+    library.rescan();
+    assert!(has_hack(&wait_for(&library, &wakes, is_read)));
+}
+
 #[test]
 fn an_index_from_before_unnamed_fonts_moves_no_marks_off_a_face_an_offline_folder_holds() {
     let tmp = TempDir::new();
@@ -78,9 +120,7 @@ fn an_index_from_before_unnamed_fonts_moves_no_marks_off_a_face_an_offline_folde
         let (library, wakes) = start(roots.clone(), Some(&path));
         hack_id(&wait_for(&library, &wakes, |s| s.files.len() == 2))
     };
-    let mut bytes = std::fs::read(&path).unwrap();
-    bytes[8..12].copy_from_slice(&10u32.to_le_bytes());
-    std::fs::write(&path, bytes).unwrap();
+    make_version_10(&path);
     std::fs::write(&a, edited(HACK_REGULAR)).unwrap();
     std::fs::rename(&online, &offline).unwrap();
     {

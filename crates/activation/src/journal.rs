@@ -104,7 +104,7 @@ pub struct Applied {
     /// The outcome of each `unregister` path; an unlisted path is `Ok`.
     pub unregistered: Vec<(PathBuf, Result<(), OsError>)>,
     /// The outcome of each `register` file; a file already active with the same sha256 is `Ok`
-    /// without a system call.
+    /// without a system call, and its record takes the faces it lacks.
     pub registered: Vec<(PathBuf, Result<(), OsError>)>,
 }
 
@@ -251,8 +251,8 @@ impl Journal {
         saved.map_err(JournalError::Io)
     }
 
-    /// Changes intents, integrity results, choices or the stamp of a file whose content is
-    /// unchanged, in one write. File entries come and go only through [`Journal::apply`] and
+    /// Changes intents, integrity results, choices, or the stamp and faces of a file whose content
+    /// is unchanged, in one write. File entries come and go only through [`Journal::apply`] and
     /// [`Journal::settle`].
     pub fn update(&mut self, change: impl FnOnce(&mut Ledger)) -> Result<(), JournalError> {
         self.writable()?;
@@ -283,9 +283,12 @@ impl Journal {
         let mut adding = Vec::new();
         for new in batch.register {
             let path = new.job.path.clone();
-            let listed = self.ledger.files.iter().find(|f| f.path == path && f.state != FileState::Removing);
+            let listed = self.ledger.files.iter_mut().find(|f| f.path == path && f.state != FileState::Removing);
             if let Some(entry) = listed {
                 let done = entry.state == FileState::Active && entry.sha256 == new.job.sha256;
+                if done && entry.lacks(&new.faces) {
+                    (entry.faces, entry.postscript) = (new.faces, new.postscript);
+                }
                 let outcome = if done { Ok(()) } else { Err(OsError::Failed("the ledger already lists this file; unregister it first".into())) };
                 applied.registered.push((path, outcome));
                 continue;

@@ -1435,8 +1435,9 @@ impl Worker {
     /// and its faces look for another copy; one whose content changed is unregistered, and its
     /// faces' intents move to the faces it holds now, which are checked and registered again.
     /// A remembered file whose folder is back is registered again when its content is unchanged.
-    /// Then every wanted face that isn't registered is activated, except those that wait for the
-    /// user or that a check or the system refused.
+    /// The record of an unchanged file takes the faces the library lists in it that it lacks: the
+    /// system has the whole file. Then every wanted face that isn't registered is activated, except
+    /// those that wait for the user or that a check or the system refused.
     ///
     /// `thorough` (at start, and on [`Request::Reconcile`]): every file's stamp is read, and
     /// the system asked whether it still holds each registration. Otherwise the library's
@@ -1451,6 +1452,7 @@ impl Worker {
         let mut batch = Batch::default();
         let mut wanted_by: HashMap<PathBuf, Vec<FaceId>> = HashMap::new();
         let mut restamp: Vec<(PathBuf, Stamp)> = Vec::new();
+        let mut relist: Vec<NewFile> = Vec::new();
         let mut withdrawn = Vec::new();
         let mut changed = Vec::new();
         let records = active.iter().map(|f| (*f, true)).chain(self.withdrawn.iter().map(|f| (f, false)));
@@ -1464,6 +1466,21 @@ impl Worker {
                 self.examine(f, registered, thorough, listed.get(f.path.as_path()).copied())
             };
             let path = &f.path;
+            // An entry read from the content the record names tells which faces that has.
+            let unchanged = match &fate {
+                Fate::Keep => Some(f.stamp),
+                Fate::Restamp(stamp) => Some(*stamp),
+                _ => None,
+            };
+            if let Some(entry) = listed.get(f.path.as_path())
+                && Some(entry.key.stamp) == unchanged
+                && entry.faces.len() > f.faces.len()
+            {
+                let now = new_file(entry, f.sha256.clone());
+                if f.lacks(&now.faces) {
+                    relist.push(now);
+                }
+            }
             if registered && !matches!(fate, Fate::Keep | Fate::Restamp(_)) {
                 batch.unregister.push(path.clone());
             }
@@ -1494,11 +1511,16 @@ impl Worker {
         }
         self.withdrawn = withdrawn;
 
-        if !restamp.is_empty()
+        if !(restamp.is_empty() && relist.is_empty())
             && let Err(e) = self.journal.update(|l| {
                 for (path, stamp) in restamp {
                     if let Some(f) = l.files.iter_mut().find(|f| f.path == path && f.state == FileState::Active) {
                         f.stamp = stamp;
+                    }
+                }
+                for now in relist {
+                    if let Some(f) = l.files.iter_mut().find(|f| f.path == now.job.path && f.state == FileState::Active) {
+                        (f.faces, f.postscript) = (now.faces, now.postscript);
                     }
                 }
             })
