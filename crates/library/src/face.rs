@@ -31,6 +31,10 @@ impl FaceFlags {
     /// Another face in the library has the same PostScript name (or style) in the same family:
     /// another version of this one. Set by [`crate::Snapshot::build`].
     pub const VERSIONS: FaceFlags = FaceFlags(1 << 5);
+    /// In a web font without a family name: the family is made from the file's name, and the plain
+    /// copy the web font is activated as gets it ([`crate::plain_copy`]). A plain font without a
+    /// family name is activated as it is, so it doesn't have this.
+    pub const FILE_NAMED: FaceFlags = FaceFlags(1 << 6);
 
     /// Whether every flag of `other` is set.
     pub fn contains(self, other: FaceFlags) -> bool {
@@ -190,6 +194,15 @@ impl ScannedFace {
             manufacturer: text(NameId::MANUFACTURER),
             traits: None,
         }
+    }
+
+    /// Whether this is a named instance of a [`FaceFlags::FILE_NAMED`] font whose PostScript name is
+    /// made from the file's name too, as it is when the font gives the instance none. The plain copy
+    /// has another name for it.
+    pub fn postscript_from_file(&self) -> bool {
+        let family = self.family.replace(' ', "");
+        let rest = self.postscript_name.as_deref().and_then(|name| name.strip_prefix(family.as_str()));
+        self.flags.contains(FaceFlags::FILE_NAMED.with(FaceFlags::INSTANCE, true)) && rest.is_some_and(|rest| rest.starts_with('-'))
     }
 }
 

@@ -9,10 +9,10 @@ use craft::font_catalog::{Catalog, FaceInfo, FontData, Limits, Source, read_face
 use serde::{Deserialize, Serialize};
 
 use crate::check::{self, Check};
-use crate::face::ScannedFace;
+use crate::face::{FaceFlags, ScannedFace};
 use crate::id::{FileKey, ReadAt, Sfnt, Stamp};
 use crate::traits;
-use crate::unnamed::{name_by_file, with_unnamed};
+use crate::unnamed::{is_unnamed, name_by_file, with_unnamed};
 use crate::webfont::{WebFont, font_bytes};
 
 /// How deep a walk goes below a library folder.
@@ -166,6 +166,9 @@ fn web_font_faces(path: &Path) -> Vec<ScannedFace> {
         }
     };
     let mut faces = plain_faces(&data);
+    for face in &mut faces {
+        face.flags = face.flags.with(FaceFlags::FILE_NAMED, is_unnamed(face));
+    }
     name_by_file(&mut faces, path);
     faces
 }

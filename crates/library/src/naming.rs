@@ -13,8 +13,8 @@ use skrifa::raw::tables::name::{Encoding, Name};
 use skrifa::raw::{FontData, FontRead};
 use skrifa::{FontRef, MetadataProvider, NamedInstance};
 
-use crate::check::{Issue, MAX_FACES, is_postscript_name, names_damaged, word_sum};
-use crate::face::{ScannedFace, full_name};
+use crate::check::{MAX_FACES, is_postscript_name, names_damaged, word_sum};
+use crate::face::full_name;
 use crate::id::{FaceId, Sfnt, Table, directory};
 use crate::scan::plain_faces;
 use crate::unnamed::{blank, face_count, file_name, is_unnamed, name_by_file};
@@ -55,7 +55,7 @@ const POSTSCRIPT_FAMILY: usize = 30;
 const POSTSCRIPT_STYLE: usize = 24;
 
 /// The plain font to register for the web font `data`, the file at `path`: the font it holds, with
-/// the names it lacks when its names are damaged ([`Issue::in_names`]) or give no family. A
+/// the names it lacks when its names are damaged ([`crate::Issue::in_names`]) or give no family. A
 /// name the font has and that is valid stays. A web font with good names gives the font it holds
 /// as it is ([`unpack`]), and so does data that is no web font. An error when it can't be unpacked
 /// or its tables can't be laid out again.
@@ -71,18 +71,6 @@ pub fn plain_copy(data: Vec<u8>, path: &Path) -> io::Result<Vec<u8>> {
         named => with_names_in_collection(font, named),
     });
     copy.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "the font's names can't be added"))
-}
-
-/// Whether the library shows `face`, of the file at `path` with the check result `issues`, under the
-/// file's name because the font has no family name.
-pub fn named_after_file(face: &ScannedFace, path: &Path, issues: &[Issue]) -> bool {
-    let file = file_name(path);
-    let shown = face.family == file || face.family == format!("{file} {}", face.index + 1);
-    shown
-        && issues.iter().any(|issue| match issue {
-            Issue::MissingTable(tag) | Issue::UnreadableTable(tag) => tag == b"name",
-            issue => *issue == Issue::NoWindowsFamilyName,
-        })
 }
 
 /// The new `name` table of each face of `font` that lacks names, by its index, among the faces
@@ -301,12 +289,13 @@ fn name_table(table: Option<&[u8]>, identity: &Identity, instances: &[Instance])
     if !instances.is_empty() && !names.has(POSTSCRIPT_PREFIX) {
         names.add(POSTSCRIPT_PREFIX, &prefix);
     }
-    for instance in instances {
+    for (number, instance) in instances.iter().enumerate() {
         if (instance.style == TYPOGRAPHIC_STYLE || instance.style >= FIRST_OWN) && !names.has(instance.style) {
             names.add(instance.style, instance.values.as_deref().filter(|_| instance.style >= FIRST_OWN).unwrap_or(style));
         }
         if let Some(id) = instance.postscript.filter(|id| *id >= FIRST_OWN && !names.has(*id)) {
-            let name = postscript_name(&prefix, names.text(instance.style).unwrap_or(style));
+            // The number tells apart instances whose styles have the same ASCII letters, or none.
+            let name = postscript_name(&prefix, &format!("{number:03}{}", names.text(instance.style).unwrap_or(style)));
             names.add(id, &name);
         }
     }
@@ -418,7 +407,7 @@ fn with_names_in_collection(mut font: Vec<u8>, named: &[(u32, Vec<u8>)]) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::check;
+    use crate::check::{Issue, check};
     use crate::unnamed::tests::{collection, hack, weights};
     use crate::webfont::tests::woff;
 
@@ -472,6 +461,7 @@ mod tests {
             assert_eq!(names(&copy, 0), expected, "{file}");
             let found = check(&copy);
             assert!(!found.issues().iter().any(|issue| issue.in_names() || *issue == Issue::AdjustmentWrong), "{file}: {found:?}");
+            assert!(!found.issues().contains(&Issue::ChecksumMismatch(*b"name")), "{file}: {found:?}");
             assert!(!found.is_damaged(), "{file}: {found:?}");
             let (_, tables) = directory(&mut copy.as_slice(), 0).unwrap();
             assert!(tables.iter().all(|table| table.tag != *b"DSIG"), "{file}: the old signature is gone");
@@ -504,6 +494,20 @@ mod tests {
         }
         assert!(!check(&copy).is_damaged(), "{:?}", check(&copy));
         assert_eq!(plain_faces(&copy).len(), 4);
+    }
+
+    /// The two instances have PostScript name IDs without a name, and styles without ASCII letters.
+    #[test]
+    fn instances_get_postscript_names_that_differ() {
+        let mut fvar: Vec<u8> = [1u16, 0, 16, 2, 1, 20, 2, 10].into_iter().flat_map(u16::to_be_bytes).collect();
+        fvar.extend_from_slice(b"wght");
+        let axis_and_instances = [400u16, 0, 400, 0, 700, 0, 0, 256, 257, 0, 500, 0, 259, 258, 0, 700, 0, 260];
+        fvar.extend(axis_and_instances.into_iter().flat_map(u16::to_be_bytes));
+        let font = hack(Some(&[(257, "\u{7D30}"), (258, "\u{592A}")]), &[(*b"fvar", fvar)]);
+        let names = names(&plain_copy(woff(&font), Path::new("v.woff")).unwrap(), 0);
+        let postscript: HashSet<&str> = names.iter().filter(|(id, _)| [POSTSCRIPT, 259, 260].contains(id)).map(|(_, name)| name.as_str()).collect();
+        assert_eq!(postscript.len(), 3, "{names:?}");
+        assert!(postscript.iter().all(|name| is_postscript_name(name)), "{names:?}");
     }
 
     #[test]

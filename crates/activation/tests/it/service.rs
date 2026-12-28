@@ -1884,19 +1884,45 @@ fn a_web_font_is_activated_as_its_unpacked_plain_font_which_deactivating_removes
     assert!(!plain.exists(), "the plain font goes with its registration");
 }
 
+/// `font` with its table `tag` under a tag no program knows.
+fn without(font: &[u8], tag: &[u8; 4]) -> Vec<u8> {
+    let mut font = font.to_vec();
+    let tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
+    let at = (0..tables).map(|i| 12 + 16 * i).find(|&at| font[at..at + 4] == *tag).unwrap();
+    font[at + 3] = b'~';
+    font
+}
+
+/// A web font without names is in a file called as an installed family, as a kind of font, or as
+/// neither: the first two wait for the user, whose "activate anyway" is remembered.
+#[test]
+fn an_unnamed_web_font_called_as_an_installed_family_waits_for_the_user() {
+    for (file, asks) in [("hack.woff", true), ("monospace.woff", true), ("other.woff", false)] {
+        let mut setup = Setup::new("svc-woff-family");
+        setup.install("Hack-Regular.ttf", HACK_REGULAR);
+        let entry = setup.font(file, &woff(&without(UBUNTU_LIGHT, b"name")));
+        let (face, path) = (entry.faces[0].id, entry.key.path.clone());
+        let os = Arc::new(Fake::default());
+        let service = setup.start(vec![entry], &os);
+        run(&service, Request::Activate(vec![face]));
+        assert_eq!(service.state().decision.is_some(), asks, "{file}");
+        assert_eq!(os.registered().is_empty(), asks, "{file}");
+        if let Some(decision) = service.state().decision.clone() {
+            let answer = Resolution::Finding { path, face, answer: Answer::ActivateAnyway };
+            run(&service, Request::Resolve(Answers { decision: decision.id, answers: vec![answer] }));
+            assert_eq!(service.state().face(face), &FaceState::Active, "{file}");
+            run(&service, Request::Deactivate(vec![face]));
+            run(&service, Request::Activate(vec![face]));
+        }
+        assert_eq!(service.state().face(face), &FaceState::Active, "{file}");
+    }
+}
+
 /// Two web fonts with one file name and no names inside: each is activated as a plain font named after
 /// the file, with a PostScript name of its own. One damaged otherwise is refused.
 #[test]
 fn web_fonts_without_names_are_activated_under_their_file_name() {
     let setup = Setup::new("svc-woff-unnamed");
-    // The font with its table `tag` under a tag no program knows.
-    let without = |font: &[u8], tag: &[u8; 4]| {
-        let mut font = font.to_vec();
-        let tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
-        let at = (0..tables).map(|i| 12 + 16 * i).find(|&at| font[at..at + 4] == *tag).unwrap();
-        font[at + 3] = b'~';
-        font
-    };
     let font = |folder: &str, bytes: &[u8]| {
         std::fs::create_dir_all(setup.library.join(folder)).unwrap();
         setup.font(&format!("{folder}/font.woff"), &woff(&without(bytes, b"name")))

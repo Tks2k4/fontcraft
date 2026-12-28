@@ -588,6 +588,17 @@ mod tests {
     }
 
     #[test]
+    fn other_damage_shows_beside_a_full_list_of_warnings() {
+        // `hack` writes no checksums, so each table is a warning.
+        let more: Vec<_> = (0..80u8).map(|i| ([b'x', b'x', b'0' + i / 10, b'0' + i % 10], vec![1; 4])).collect();
+        let mut font = crate::unnamed::tests::hack(None, &more);
+        let (_, head, _) = table(&font, b"head");
+        put(&mut font, head + 12, &[0; 4]);
+        assert_eq!(check(&font).issues().len(), MAX_ISSUES);
+        assert!(check(&font).for_web_font().is_damaged());
+    }
+
+    #[test]
     fn bitmap_fonts_have_glyph_data() {
         for (font, _) in FIXTURES {
             let mut f = font.to_vec();

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 use craft::font_catalog::{Catalog, Os};
-use craft_font_library::{FileEntry, read_file};
+use craft_font_library::{FaceFlags, FileEntry, read_file};
 use epaint_default_fonts::{HACK_REGULAR, UBUNTU_LIGHT};
 
 use super::*;
@@ -177,6 +177,77 @@ fn our_registered_files_are_never_installed_conflicts() {
         }
         other => panic!("{other:?}"),
     }
+    let found = classify([&file_named(&mine, "Hack")], &mut index, &ledger, Some(&tmp.0.join("links")));
+    assert_eq!(found, Conflicts::default(), "nor by family");
+}
+
+/// `entry`, of one face, as a web font without names in a file called `family`.
+fn file_named(entry: &FileEntry, family: &str) -> FileEntry {
+    let mut entry = entry.clone();
+    let face = &mut entry.faces[0];
+    (face.family, face.style, face.postscript_name) = (family.to_owned(), "Regular".to_owned(), None);
+    face.flags = face.flags.with(FaceFlags::FILE_NAMED, true);
+    entry
+}
+
+/// The system ships Ubuntu Light: the family Ubuntu, and Ubuntu Light for older programs.
+#[test]
+fn a_font_named_after_its_file_asks_before_it_takes_the_name_of_an_installed_family() {
+    let tmp = TempDir::new();
+    let shipped = tmp.write("system/Ubuntu-Light.ttf", UBUNTU_LIGHT);
+    let hack = entry(&tmp.write("library/Hack-Regular.ttf", HACK_REGULAR));
+    // The file's name, then the files and the kind of font the question is about.
+    let cases: [(Os, &str, usize, Option<&str>); 8] = [
+        (Os::Unix, "UBUNTU", 1, None),
+        (Os::Unix, "ubuntulight", 1, None),
+        (Os::MacOs, "ubuntulight", 0, None),
+        (Os::Windows, "ubuntu light", 1, None),
+        (Os::Unix, "Sans-Serif", 0, Some("sans-serif")),
+        (Os::MacOs, "sans-serif", 0, None),
+        (Os::Unix, "Ubuntu Two", 0, None),
+        (Os::Windows, "Hack", 0, None),
+    ];
+    for (os, family, files, kind) in cases {
+        let what = format!("{family} on {os:?}");
+        let mut index = index(Places { os, shipped: vec![tmp.0.join("system")], store: None }, vec![shipped.clone()]);
+        let mine = file_named(&hack, family);
+        let mut ledger = Ledger::default();
+        let found = classify([&mine], &mut index, &ledger, None);
+        if files == 0 && kind.is_none() {
+            assert_eq!(found, Conflicts::default(), "{what}");
+            continue;
+        }
+        let [Finding { name, conflict: conflict @ Conflict::WithInstalled { others, generic, .. }, .. }] = found.faces.as_slice() else {
+            panic!("{what}: {found:?}")
+        };
+        assert_eq!((name.as_str(), others.len(), generic.as_deref()), (family, files, kind), "{what}");
+        assert_eq!(conflict.question(), Some(Answer::Skip), "{what}");
+
+        ledger.choices.extend(others.iter().filter_map(|other| choice(mine.faces[0].id, other)));
+        ledger.choices.extend(generic.as_deref().map(|name| generic_choice(mine.faces[0].id, name)));
+        let found = classify([&mine], &mut index, &ledger, None);
+        assert_eq!(found.faces[0].conflict.question(), None, "{what}: the choice is remembered");
+
+        let mut named = mine;
+        named.faces[0].flags = hack.faces[0].flags;
+        let found = classify([&named], &mut index, &Ledger::default(), None);
+        assert_eq!(found, Conflicts::default(), "{what}: a family name the font has isn't compared");
+    }
+}
+
+/// A variable web font's instance is called after the file as a font the system ships is.
+#[test]
+fn a_variable_font_named_after_its_file_asks_once_and_is_not_blocked() {
+    let tmp = TempDir::new();
+    let shipped = tmp.write("system/Hack-Regular.ttf", &edited(HACK_REGULAR));
+    let mut mine = file_named(&entry(&tmp.write("library/Hack.ttf", HACK_REGULAR)), "Hack");
+    let mut instance = mine.faces[0].clone();
+    (instance.id, instance.postscript_name) = (FaceId(1), Some("Hack-Regular".to_owned()));
+    instance.flags = instance.flags.with(FaceFlags::INSTANCE, true);
+    mine.faces.push(instance);
+    let mut index = index(Places { shipped: vec![tmp.0.join("system")], ..unix() }, vec![shipped]);
+    let found = classify([&mine], &mut index, &Ledger::default(), None);
+    assert!(matches!(conflicts(&found).as_slice(), [Conflict::WithInstalled { .. }]), "{found:?}");
 }
 
 #[test]
