@@ -17,11 +17,11 @@ use craft::theme::{Rgba, over};
 use craft::ui::buttons::{Button, IconButton};
 use craft::ui::choice::Switch;
 use craft::ui::contract::{Bind, CollectionEvent, Gap, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Trigger};
-use craft::ui::display::{Picture, PictureSize, Shade, Text};
+use craft::ui::display::{Elide, Picture, PictureSize, Shade, Text};
 use craft::ui::layout_components::{Grid, Row, Stack};
 use craft::ui::list::ThumbAspect;
 use craft::ui::menu::Menu;
-use craft::ui::primitives::{IconSpec, TextRun};
+use craft::ui::primitives::{ContentPainterCx, IconSpec, TextRun};
 use craft::ui::runtime::commands::{FireSource, fire};
 use craft::ui::runtime::env::{Env, Label};
 use craft::ui::runtime::focus::{self, FocusRequest, FocusTarget};
@@ -475,7 +475,14 @@ fn header(ui: &mut Ui, library: &Library, snapshot: &Arc<Snapshot>, family: &Fam
     // A font can hold a designer's name of any length and with line breaks, which would push the
     // tabs out of the pane: the line wraps, and the Info tab has the whole name.
     parts.extend(designer(snapshot, family).map(|name| cut_name(&super::samples::one_line(&name))));
-    let text = Text::new(parts.join(words.detail_join.as_str())).shade(Shade::Muted);
+    let line = parts.join(words.detail_join.as_str());
+    // Craft makes a wrapping text as wide as its widest word, so a line with a word wider than the
+    // pane is cut on one row instead.
+    let room = ui.available_width();
+    let painter = ContentPainterCx::new(ui.painter().clone(), &env, env.ink);
+    let too_wide = painter
+        .with_draw(|draw| line.split_whitespace().any(|word| draw.layout(&TextRun::new(word).role(TypeRole::Body), f32::INFINITY).size().x > room));
+    let text = Text::new(line).shade(Shade::Muted).elide(if too_wide { Elide::End } else { Elide::Off });
     match library.sources.family_path(&family.key) {
         Some(path) => text.tooltip(Label::from(path.to_owned())).show(ui),
         None => text.show(ui),

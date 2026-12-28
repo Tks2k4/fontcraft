@@ -7906,15 +7906,17 @@ fn the_line_under_the_details_pane_s_name_wraps_in_a_narrow_pane_and_a_name_with
     let (fonts, ledger) = (temp_folder("header-wrap"), temp_folder("header-wrap-ledger"));
     let short = "Tim Holloway (Arabic) and Robert Slimbach (Latin)";
     let endless = "Everyone who drew a glyph ".repeat(200);
+    let unbroken = "W".repeat(200);
     std::fs::write(fonts.0.join("Short.ttf"), named_by("Short", short)).expect("a font is written");
     std::fs::write(fonts.0.join("Endless.ttf"), named_by("Endless", &endless)).expect("a font is written");
+    std::fs::write(fonts.0.join("Unbroken.ttf"), named_by("Unbroken", &unbroken)).expect("a font is written");
     let prefs = settings();
     prefs.lock().update(|prefs| {
         prefs.details.tab = DetailsTab::Styles;
         prefs.details.width = Some(1.0);
     });
     let (mut fx, shared) = open_library_with(&fonts, &ledger, &Arc::new(Fake::default()), Vec::new(), prefs);
-    for (name, whole) in [("Short", Some(short)), ("Endless", None)] {
+    for (name, whole, wraps) in [("Short", Some(short), true), ("Endless", None, true), ("Unbroken", None, false)] {
         {
             let mut held = shared.borrow_mut();
             let library = held.as_mut().expect("open");
@@ -7934,7 +7936,7 @@ fn the_line_under_the_details_pane_s_name_wraps_in_a_narrow_pane_and_a_name_with
             })
             .collect();
         let [(text, rows, rect)] = &lines[..] else { panic!("{name}: one line under the name: {lines:?}") };
-        assert!(*rows > 1 && pane.contains_rect(*rect), "{name}: it wraps inside the pane {pane:?}: {lines:?}");
+        assert!((*rows > 1) == wraps && pane.contains_rect(*rect), "{name}: inside the pane {pane:?}, a word wider than it cut: {lines:?}");
         assert!(whole.is_none_or(|whole| text.ends_with(whole)), "{name}: the designer shows whole: {text:?}");
         let tabs = fx.by_label("Styles").expect("the tabs show").rect;
         assert!(tabs.bottom() < pane.center().y, "{name}: the tabs stay near the top of {pane:?}: {tabs:?}");
