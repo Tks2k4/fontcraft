@@ -21,7 +21,10 @@ use crate::snapshot::Replaced;
 pub const FILE_NAME: &str = "library-index.v1.bin";
 
 const MAGIC: &[u8; 8] = b"CFLIBIDX";
-const VERSION: u32 = 10;
+const VERSION: u32 = 11;
+/// The version whose files were read without the fonts that have no family name. Its layout is that
+/// of [`VERSION`]: its files are read again, and the rest of it is kept.
+const STALE_FILES: u32 = 10;
 const HEADER: usize = 20;
 
 /// What the cache holds.
@@ -89,19 +92,24 @@ impl fmt::Display for CacheError {
 
 impl std::error::Error for CacheError {}
 
-/// The index in the cache file at `path`.
+/// The index in the cache file at `path`; without its files when they have to be read again.
 pub fn read(path: &Path) -> Result<Index, CacheError> {
     let bytes = std::fs::read(path).map_err(|e| if e.kind() == io::ErrorKind::NotFound { CacheError::Missing } else { CacheError::Io(e) })?;
     let (header, body) = bytes.split_at_checked(HEADER).ok_or(CacheError::Header)?;
     let field = |at: usize| header.get(at..at + 4).and_then(|b| <[u8; 4]>::try_from(b).ok());
-    if header.get(..8) != Some(MAGIC.as_slice()) || field(8).map(u32::from_le_bytes) != Some(VERSION) {
+    let version = field(8).map(u32::from_le_bytes);
+    if header.get(..8) != Some(MAGIC.as_slice()) || !matches!(version, Some(VERSION | STALE_FILES)) {
         return Err(CacheError::Header);
     }
     let sum = header.get(12..20).and_then(|b| <[u8; 8]>::try_from(b).ok()).map(u64::from_le_bytes);
     if sum != Some(xxh3_64(body)) {
         return Err(CacheError::Checksum);
     }
-    postcard::from_bytes(body).map_err(CacheError::Decode)
+    let mut index: Index = postcard::from_bytes(body).map_err(CacheError::Decode)?;
+    if version == Some(STALE_FILES) {
+        index.files.clear();
+    }
+    Ok(index)
 }
 
 /// Writes `index` to the cache file at `path`, replacing it whole or not at all.
@@ -150,5 +158,31 @@ pub(crate) fn load(path: &Path) -> Option<Index> {
             }
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::id::{FileKey, Stamp};
+
+    #[test]
+    fn an_index_with_stale_files_gives_everything_but_its_files() {
+        let path = std::env::temp_dir().join(format!("craft-library-cache-{}.bin", std::process::id()));
+        let key = FileKey { path: PathBuf::from("/fonts/a.woff2"), stamp: Stamp { len: 1, modified: None, platform: [0; 4] } };
+        let index = Index {
+            files: vec![FileEntry { key, faces: Vec::new(), analyzed: true, check: None }],
+            first_seen: HashMap::from([(FaceId(7), 20_000)]),
+            ..Index::default()
+        };
+        write(&path, &index).unwrap();
+        let current = read(&path).unwrap();
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[8..12].copy_from_slice(&STALE_FILES.to_le_bytes());
+        std::fs::write(&path, bytes).unwrap();
+        let stale = read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(current, index);
+        assert_eq!(stale, Index { files: Vec::new(), ..index });
     }
 }

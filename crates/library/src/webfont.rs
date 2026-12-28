@@ -118,7 +118,7 @@ fn settle_adjustment(font: &mut [u8]) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// `font` as an uncompressed WOFF file: each table stored as it is, which the format allows.

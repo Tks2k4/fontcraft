@@ -136,7 +136,8 @@ pub struct ScannedFace {
     pub id: FaceId,
     /// Its index in a collection (0 in a single font), or a suitcase font's `sfnt` resource.
     pub index: u32,
-    /// The family (typographic, else legacy), in English when the font has it.
+    /// The family (typographic, else legacy), in English when the font has it; the file's name
+    /// without its extension when the font has none.
     pub family: String,
     /// The family's names in other languages.
     pub localized_families: Vec<String>,
