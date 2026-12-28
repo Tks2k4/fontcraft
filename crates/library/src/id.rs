@@ -210,6 +210,14 @@ impl Stamp {
         Stamp { len: meta.len(), modified, platform }
     }
 
+    /// The stamp with a platform field no file has ([`Stamp::of`]: a change time has under 10^9
+    /// nanoseconds, and elsewhere the field is 0), so its file is read again however often the
+    /// stamp is saved before. The length and the modification time still show.
+    pub(crate) fn outdated(self) -> Stamp {
+        let [a, b, c, _] = self.platform;
+        Stamp { platform: [a, b, c, u64::MAX], ..self }
+    }
+
     /// The regular file at `path` now, following links; `None` when it is missing, not a file or
     /// can't be read.
     pub fn at(path: &Path) -> Option<Stamp> {

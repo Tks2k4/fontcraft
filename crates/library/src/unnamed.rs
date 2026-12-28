@@ -94,7 +94,7 @@ fn file_name(path: &Path) -> String {
 }
 
 /// Whether `name` has nothing to read in it.
-fn blank(name: &str) -> bool {
+pub(crate) fn blank(name: &str) -> bool {
     name.chars().all(|c| c.is_whitespace() || c.is_control())
 }
 
@@ -155,7 +155,9 @@ fn read(font: &mut impl ReadAt, table: &Table) -> Option<Vec<u8>> {
 
 /// The `name` table `table` with one more record at its end: [`UNNAMED`] as the family (ID 1), in
 /// Japanese, since the catalog takes a name in another language only after every name in English
-/// and every earlier record. `None` when the table is damaged.
+/// and every earlier record. A record that runs past the strings gets the length 0, since the
+/// catalog reads it as empty and the new name's bytes would complete it. `None` when the table is
+/// damaged.
 fn with_family(table: &[u8]) -> Option<Vec<u8>> {
     let be16 = |at: usize| table.get(at..at + 2).and_then(|b| b.try_into().ok()).map(u16::from_be_bytes);
     let (version, count, storage) = (be16(0)?, be16(2)?, usize::from(be16(4)?));
@@ -164,13 +166,21 @@ fn with_family(table: &[u8]) -> Option<Vec<u8>> {
     // A record's offset has 16 bits: strings past what the new one can have are dropped.
     let strings = table.get(storage..)?;
     let strings = strings.get(..0xFFFE).unwrap_or(strings);
+    let mut records = records.to_vec();
+    for [.., len_high, len_low, at_high, at_low] in records.as_chunks_mut::<12>().0 {
+        let len = usize::from(u16::from_be_bytes([*len_high, *len_low]));
+        let at = usize::from(u16::from_be_bytes([*at_high, *at_low]));
+        if at + len > strings.len() {
+            (*len_high, *len_low) = (0, 0);
+        }
+    }
     let family: Vec<u8> = UNNAMED.encode_utf16().flat_map(u16::to_be_bytes).collect();
 
     let mut out = Vec::with_capacity(table.len() + 12 + family.len());
     for value in [version, count.checked_add(1)?, u16::try_from(storage + 12).ok()?] {
         out.extend_from_slice(&value.to_be_bytes());
     }
-    out.extend_from_slice(records);
+    out.extend_from_slice(&records);
     for value in [3, 1, 0x0411, 1, u16::try_from(family.len()).ok()?, u16::try_from(strings.len()).ok()?] {
         out.extend_from_slice(&value.to_be_bytes());
     }
@@ -295,6 +305,12 @@ mod tests {
         let cut = unnamed[..unnamed.len() / 4].to_vec();
         let mixed =
             collection(&[hack(Some(&[(1, "Real")]), &[]), unnamed.clone(), hack(Some(&[(5, "Version 2")]), &[]), hack(Some(&[(2, "Bold")]), &[])]);
+        // The last character of the last name is past the end of the table.
+        let cut_name = |names: &[(u16, &str)]| {
+            let mut table = name_table(names);
+            table.truncate(table.len() - 2);
+            hack(None, &[(*b"name", table)])
+        };
         for (file, font, expected) in [
             ("No table.ttf", unnamed.clone(), &[("No table", "Regular")][..]),
             ("Größe 字.woff", woff(&unnamed), &[("Größe 字", "Regular")]),
@@ -305,6 +321,8 @@ mod tests {
             ("Only 16.ttf", hack(Some(&[(16, "Typographic")]), &[]), &[("Typographic", "Regular")]),
             ("Mixed.ttc", mixed, &[("Real", "Regular"), ("Mixed", "Regular"), ("Mixed 3", "Regular"), ("Mixed", "Bold")]),
             ("Damaged names.ttf", hack(None, &[(*b"name", vec![0xFF; 40])]), &[("Damaged names", "Regular")]),
+            ("Cut family.ttf", cut_name(&[(1, "Fam")]), &[("Cut family", "Regular")]),
+            ("Cut style.ttf", cut_name(&[(2, "Bold")]), &[("Cut style", "Regular")]),
             ("Cut.ttf", cut, &[]),
             ("Junk.ttf", b"not a font at all".repeat(50), &[]),
         ] {
