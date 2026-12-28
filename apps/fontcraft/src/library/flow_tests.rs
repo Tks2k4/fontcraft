@@ -11622,4 +11622,8 @@ fn the_features_tab_scrolls_its_list_and_not_the_pane_while_the_header_leaves_it
     let before = tab(&fx);
     fx.frame(vec![pointer::moved(before.center()), pointer::wheel(-200.0)]).settle();
     assert_eq!(tab(&fx), before, "the tabs stay in place");
+    let first = feature_ticks(&fx)[0].rect;
+    fx.frame(vec![pointer::moved(first.center()), pointer::wheel(-200.0)]).settle();
+    assert!(feature_ticks(&fx)[0].rect.top() < first.top(), "the list scrolled");
+    assert_eq!(tab(&fx), before, "the tabs stay in place while the list scrolls");
 }
