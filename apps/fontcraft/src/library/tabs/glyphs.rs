@@ -150,6 +150,8 @@ pub fn show(ui: &mut Ui, library: &mut Library, words: &LibraryWords, key: &Fami
     Row::new().fill_width().show(ui, |ui, _| {
         TextField::search(words.glyphs_search.clone(), Bind::bound(&mut glyphs.query))
             .placeholder(words.glyphs_search_hint.clone())
+            // The hint is cut in a narrow pane.
+            .tooltip(words.glyphs_search_hint.clone())
             .sizing(Sizing::FillWidth)
             .show(ui);
         ThumbnailSlider::new(gw.zoom.clone(), Bind::bound(&mut zoom), ZOOM).show(ui);

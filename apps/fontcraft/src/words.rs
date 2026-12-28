@@ -579,7 +579,7 @@ craft::ui::words! {
         clear_all: "fontLibrary.clearAll" = "Clear Filters";
         // Task A6, fonts that can't show the sample text: the line over the families, a row's
         // caption and the filter column's checkbox under Language.
-        unfit_families: count "fontLibrary.unfitFamilies" = "{n} font can't show this text" | "{n} fonts can't show this text";
+        unfit_families: count "fontLibrary.unfitFamilies" = "{n} font can't show this text fully" | "{n} fonts can't show this text fully";
         show_unfit: "fontLibrary.showUnfit" = "Show them";
         hide_unfit: "fontLibrary.hideUnfit" = "Hide them";
         missing_chars: count "fontLibrary.missingChars" = "Missing {n} character" | "Missing {n} characters";

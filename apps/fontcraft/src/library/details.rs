@@ -21,7 +21,7 @@ use craft::ui::display::{Elide, Picture, PictureSize, Shade, Text};
 use craft::ui::layout_components::{Grid, Row, Stack};
 use craft::ui::list::ThumbAspect;
 use craft::ui::menu::Menu;
-use craft::ui::primitives::{IconSpec, TextRun};
+use craft::ui::primitives::{ContentPainterCx, IconSpec, TextRun};
 use craft::ui::runtime::commands::{FireSource, fire};
 use craft::ui::runtime::env::{Env, Label};
 use craft::ui::runtime::focus::{self, FocusRequest, FocusTarget};
@@ -162,6 +162,9 @@ const FACT_COLUMNS: [ColumnWidth; 2] = [ColumnWidth::Content, ColumnWidth::fill(
 const HEADER_COLUMNS: [ColumnWidth; 2] = [ColumnWidth::fill(1.0), ColumnWidth::Content];
 /// The activation switch and its words, then the family menu and the favourite star.
 const ACTIVATION_COLUMNS: [ColumnWidth; 3] = [ColumnWidth::fill(1.0), ColumnWidth::Content, ColumnWidth::Content];
+/// The most characters of a designer's name in the line under the family's name: a few lines in the
+/// narrowest pane.
+const NAME_CHARS: usize = 120;
 /// The name's band, as a multiple of the page title's size.
 const NAME_BAND: f32 = 1.6;
 
@@ -469,9 +472,17 @@ fn header(ui: &mut Ui, library: &Library, snapshot: &Arc<Snapshot>, family: &Fam
     let count = u64::from(family.faces.end - family.faces.start);
     let mut parts = vec![words.styles.text(count, &env.format().integer(count)).to_string()];
     parts.extend(library.sources.family(&family.key).map(|source| source.to_string()));
-    parts.extend(designer(snapshot, family));
-    // A font can hold a designer's name of any length, which would push the tabs out of the pane.
-    let text = Text::new(parts.join(words.detail_join.as_str())).shade(Shade::Muted).elide(Elide::End);
+    // A font can hold a designer's name of any length and with line breaks, which would push the
+    // tabs out of the pane: the line wraps, and the Info tab has the whole name.
+    parts.extend(designer(snapshot, family).map(|name| cut_name(&super::samples::one_line(&name))));
+    let line = parts.join(words.detail_join.as_str());
+    // Craft makes a wrapping text as wide as its widest word, so a line with a word wider than the
+    // pane is cut on one row instead.
+    let room = ui.available_width();
+    let painter = ContentPainterCx::new(ui.painter().clone(), &env, env.ink);
+    let too_wide = painter
+        .with_draw(|draw| line.split_whitespace().any(|word| draw.layout(&TextRun::new(word).role(TypeRole::Body), f32::INFINITY).size().x > room));
+    let text = Text::new(line).shade(Shade::Muted).elide(if too_wide { Elide::End } else { Elide::Off });
     match library.sources.family_path(&family.key) {
         Some(path) => text.tooltip(Label::from(path.to_owned())).show(ui),
         None => text.show(ui),
@@ -522,6 +533,14 @@ fn name_line_end(ui: &mut Ui, library: &Library, words: &LibraryWords) {
             IconButton::command(IconId::new("close"), LibraryCommand::CloseDetails).id_salt("close").show(ui);
         }
     });
+}
+
+/// `name` up to [`NAME_CHARS`] characters, with an ellipsis for the rest.
+fn cut_name(name: &str) -> String {
+    match name.char_indices().nth(NAME_CHARS) {
+        Some((end, _)) => format!("{}…", name[..end].trim_end()),
+        None => name.to_owned(),
+    }
 }
 
 /// The designer the family's sample face names, when it names one.
