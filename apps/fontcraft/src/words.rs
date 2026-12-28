@@ -301,6 +301,8 @@ craft::ui::words! {
         activate_many_yes: count "fontLibrary.activateManyYes" = "Activate {n} Font" | "Activate {n} Fonts";
         act_failed: count "fontLibrary.actFailed" = "{n} font couldn't be activated or deactivated." | "{n} fonts couldn't be activated or deactivated.";
         act_error: template "fontLibrary.actError" = "Activation changes couldn't be saved: {error}";
+        /// `{folder}` the folder of the record this copy left alone.
+        act_old_record: template "fontLibrary.actOldRecord" = "Fonts activated before are on the record in {folder}, which this copy leaves to an installed FontCraft. This copy can't turn them off.";
         act_ledger_title: "fontLibrary.actLedgerTitle" = "Activation is read-only";
         act_ledger_text: template "fontLibrary.actLedgerText" = "The record of active fonts can't be used ({reason}). Fonts can't be activated or deactivated until you restore its backup.";
         activating: "fontLibrary.activating" = "Activating fonts…";
@@ -728,6 +730,7 @@ craft::ui::words! {
         // Task settings, the Settings window's Online page: the suite's font store settings.
         online_downloads: "fontLibrary.onlineDownloads" = "Allow font downloads";
         online_downloads_help: "fontLibrary.onlineDownloadsHelp" = "Every Craft app shares this setting. Installing fonts from Google Fonts, Noto and Craft Fonts needs it.";
+        online_downloads_help_own: "fontLibrary.onlineDownloadsHelpOwn" = "This copy of FontCraft keeps the setting in its own folder. Installing fonts from Google Fonts, Noto and Craft Fonts needs it.";
         online_previews: "fontLibrary.onlinePreviews" = "Show font previews";
         online_previews_help: "fontLibrary.onlinePreviewsHelp" = "Fonts you haven't installed show a sample from the font preview server.";
         online_advanced: "fontLibrary.onlineAdvanced" = "Advanced";

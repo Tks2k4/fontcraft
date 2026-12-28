@@ -86,8 +86,9 @@
 
   A family can also be made available to every other program on the computer.
 
-The app follows the theme, mode and sizes chosen in any Craft app, and shows its interface in the
-system's language where it has translations (English otherwise).
+The app follows the theme, mode and sizes chosen in any Craft app (the portable version has its
+own, see below), and shows its interface in the system's language where it has translations
+(English otherwise).
 
 ## Looking at a family
 
@@ -147,14 +148,37 @@ not connected keeps its active fonts waiting, and the library says so.
 To deactivate everything without opening the app, for example in an uninstaller, run
 `fontcraft --deactivate-all`.
 
+## Portable version
+
+The portable zip for Windows keeps everything of its own beside `fontcraft.exe`, in the folder
+`config`: the settings, collections and tags, the library's index, its themes, the record of the
+fonts you activated, and the fonts you download in the app with their previews. Apart from the
+fonts you install for other programs (below), it writes nothing to `AppData`. Copy the whole folder
+to move FontCraft or to update it by hand.
+
+- The fonts of your library stay in your own folders.
+- Fonts you activate are registered with Windows for your user, as other programs could not see
+  them otherwise. Deactivate them before you delete the folder. On another computer FontCraft
+  starts with no active fonts, and copies no font there by itself.
+- Fonts you install from the catalogue for other programs (the default, and "Make available to all
+  apps") are also copied to the Windows user font folder in `AppData`,
+  `%LOCALAPPDATA%\Microsoft\Windows\Fonts\Craft`. Deactivating doesn't remove those copies: remove
+  the fonts in FontCraft, or keep them in Craft apps only, before you delete the folder.
+- It has its own theme and downloaded fonts, not those the other Craft apps share, and its own
+  "Allow font downloads" and font preview settings. The first start takes over those of the user's
+  font store, if it has any; changing them here changes nothing in the other Craft apps.
+- "Start at sign-in" in Settings is kept by Windows, not in the folder: turn it off before you
+  delete the folder.
+
 ## Network use
 
 The app looks for a newer version of itself when it starts, and when you choose Check for Updates in
 the Help menu or in Settings › About. It downloads an update only when you ask for it.
 
 Font downloads are allowed by default, and no font is downloaded at startup. Turn off "Allow font
-downloads" to stop them. The setting belongs to the suite's font store, so it holds for every
-Craft app, and a choice you make is kept. Files come from the preview service below, else from
+downloads" to stop them. The setting belongs to the font store, so it holds for every Craft app
+that shares the suite's store (the portable version has its own, see above), and a choice you make is
+kept. Files come from the preview service below, else from
 each collection's repositories at the commit its index records, through jsDelivr (raw GitHub as
 the fallback), and each is checked against the index's size and sha256 before it is used.
 

@@ -1681,7 +1681,11 @@ impl Worker {
                 Some(_) => {}
             }
         }
-        if !registered || (thorough && !self.os.is_registered(&f.artifact)) {
+        // A registration that names a file which is not there (an unpacked web font in a folder
+        // that was moved or removed) loads nothing, whatever the system lists. A file that can't be
+        // checked is taken as there.
+        let file_gone = || matches!(f.artifact.file().try_exists(), Ok(false));
+        if !registered || (thorough && !(self.os.is_registered(&f.artifact) && !file_gone())) {
             return entry().map_or(Fate::Gone, |e| Fate::Lost(new_file(&e, f.sha256.clone())));
         }
         if stamp == f.stamp { Fate::Keep } else { Fate::Restamp(stamp) }

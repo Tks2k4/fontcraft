@@ -185,17 +185,16 @@ pub struct Disabled;
 const DISABLED: &str = "activation is off in this configuration";
 
 impl OsFonts for Disabled {
-    fn artifact(&self, _job: &FileJob) -> Result<Artifact, OsError> {
-        Err(OsError::Unsupported(DISABLED.into()))
+    fn artifact(&self, job: &FileJob) -> Result<Artifact, OsError> {
+        Unavailable::new(DISABLED).artifact(job)
     }
 
     fn register(&self, jobs: &[FileJob]) -> Vec<Result<Artifact, OsError>> {
-        jobs.iter().map(|_| Err(OsError::Unsupported(DISABLED.into()))).collect()
+        Unavailable::new(DISABLED).register(jobs)
     }
 
-    // An error, not `Ok`, so a ledger opened with this backend keeps every entry.
     fn unregister(&self, artifacts: &[Artifact]) -> Vec<Result<(), OsError>> {
-        artifacts.iter().map(|_| Err(OsError::Unsupported(DISABLED.into()))).collect()
+        Unavailable::new(DISABLED).unregister(artifacts)
     }
 
     fn is_registered(&self, _artifact: &Artifact) -> bool {
@@ -206,5 +205,44 @@ impl OsFonts for Disabled {
 
     fn check_supported(&self) -> Result<(), String> {
         Err(DISABLED.into())
+    }
+}
+
+/// [`Disabled`] with the reason it is off, for a configuration whose activation is off for a cause
+/// the user can act on: it answers `reason` where `Disabled` says the configuration has it off.
+#[derive(Clone, Debug)]
+pub struct Unavailable {
+    reason: String,
+}
+
+impl Unavailable {
+    /// A backend that registers nothing and says `reason` why.
+    pub fn new(reason: impl Into<String>) -> Self {
+        Unavailable { reason: reason.into() }
+    }
+}
+
+impl OsFonts for Unavailable {
+    fn artifact(&self, _job: &FileJob) -> Result<Artifact, OsError> {
+        Err(OsError::Unsupported(self.reason.clone()))
+    }
+
+    fn register(&self, jobs: &[FileJob]) -> Vec<Result<Artifact, OsError>> {
+        jobs.iter().map(|_| Err(OsError::Unsupported(self.reason.clone()))).collect()
+    }
+
+    // An error, not `Ok`, so a ledger opened with this backend keeps every entry.
+    fn unregister(&self, artifacts: &[Artifact]) -> Vec<Result<(), OsError>> {
+        artifacts.iter().map(|_| Err(OsError::Unsupported(self.reason.clone()))).collect()
+    }
+
+    fn is_registered(&self, _artifact: &Artifact) -> bool {
+        false
+    }
+
+    fn refresh(&self) {}
+
+    fn check_supported(&self) -> Result<(), String> {
+        Err(self.reason.clone())
     }
 }

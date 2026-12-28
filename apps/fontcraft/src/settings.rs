@@ -90,6 +90,12 @@ pub trait OnlineStore {
 
     /// The preview service or the previews setting changed.
     fn preview_settings_changed(&mut self) {}
+
+    /// Whether the store is this copy's own (a portable copy's), so no other Craft app shares its
+    /// settings.
+    fn own_store(&self) -> bool {
+        false
+    }
 }
 
 impl OnlineStore for Arc<dyn Installer> {
@@ -824,10 +830,11 @@ impl PreferencesModel for Pages<'_> {
             RowSpec::new("activation.quit", words.act_quit.as_str(), RowKind::Bool(self.quit)),
             RowSpec::new("activation.deactivate_all", words.act_deactivate_now.as_str(), RowKind::CustomRows).enabled(!self.refused),
         ];
+        let downloads_help = if self.store.own_store() { &words.online_downloads_help_own } else { &words.online_downloads_help };
         let (downloads, previews) = self.online.read.as_ref().map_or((false, true), |read| (read.downloads, read.previews));
         let online = vec![
             RowSpec::new("online.failed", words.online_failed.as_str(), RowKind::CustomRows).visible(self.online.failure.is_some()),
-            RowSpec::new("online.downloads", words.online_downloads.as_str(), RowKind::Bool(downloads)).help(words.online_downloads_help.as_str()),
+            RowSpec::new("online.downloads", words.online_downloads.as_str(), RowKind::Bool(downloads)).help(downloads_help.as_str()),
             RowSpec::new("online.previews", words.online_previews.as_str(), RowKind::Bool(previews)).help(words.online_previews_help.as_str()),
         ];
         let advanced = vec![RowSpec::new("online.server", words.online_server.as_str(), RowKind::CustomRows).keywords("advanced address url mirror")];

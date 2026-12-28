@@ -69,21 +69,31 @@ fn main() -> ExitCode {
 
 /// `--deactivate-all`: deactivates every font the app activated, without a window, for
 /// uninstallers, and leaves those off that the app would turn on again after a move to the trash or
-/// a deletion that was cut short. Fails while the app runs.
+/// a deletion that was cut short. Fails while the app runs, and when a portable copy leaves fonts
+/// on the old record of an installed app.
 fn deactivate_all() -> ExitCode {
-    let (data, library_data) = match prefs::data_place() {
-        prefs::DataPlace::Nowhere => (None, None),
-        prefs::DataPlace::At { library, .. } => (craft::settings::paths::data_dir(prefs::SETTINGS_ID), Some(library)),
+    let place = prefs::data_place();
+    let record = library::activation::record_dir(&place);
+    let left = library::activation::left_on_old_record(&place);
+    let library_data = match place {
+        prefs::DataPlace::Nowhere => None,
+        prefs::DataPlace::At { library, .. } => Some(library),
     };
-    match data.map(|d| d.join(craft_font_activation::FOLDER)).filter(|d| d.is_dir()) {
-        None => println!("fontcraft: no fonts are active"),
-        Some(dir) => match craft_font_activation::deactivate_everything(dir, &*craft_font_activation::for_this_system()) {
-            Ok(files) => println!("fontcraft: deactivated every font ({files} files)"),
-            Err(e) => {
-                eprintln!("fontcraft: fonts could not be deactivated: {e}");
-                return ExitCode::FAILURE;
-            }
-        },
+    match library::activation::deactivate_recorded(record, &*craft_font_activation::for_this_system()) {
+        Ok(None) if left.is_none() => println!("fontcraft: no fonts are active"),
+        Ok(None) => {}
+        Ok(Some(files)) => println!("fontcraft: deactivated every font ({files} files)"),
+        Err(e) => {
+            eprintln!("fontcraft: fonts could not be deactivated: {e}");
+            return ExitCode::FAILURE;
+        }
+    }
+    if let Some(old) = left {
+        eprintln!(
+            "fontcraft: the record in {} lists fonts this portable copy can't turn off: it leaves that record to an installed FontCraft",
+            old.display()
+        );
+        return ExitCode::FAILURE;
     }
     if library_data.is_none_or(|data| library::trash::leave_all_off(&data)) {
         return ExitCode::SUCCESS;

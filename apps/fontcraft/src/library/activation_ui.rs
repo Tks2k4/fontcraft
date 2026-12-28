@@ -275,6 +275,9 @@ pub(super) fn notices(ui: &mut Ui, library: &mut Library, words: &LibraryWords) 
     } else if let Some(why) = library.activation.refused(words) {
         Notice::new(Tone::Warn, why).layout(NoticeLayout::Bar).show(ui);
     }
+    if let Some(folder) = library.activation.elsewhere() {
+        Notice::new(Tone::Warn, words.act_old_record.fill(&[("folder", &folder.display().to_string())])).layout(NoticeLayout::Bar).show(ui);
+    }
     if let Some(error) = &state.error {
         Notice::new(Tone::Bad, words.act_error.fill(&[("error", error)])).layout(NoticeLayout::Bar).show(ui);
     }
