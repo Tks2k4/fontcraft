@@ -12,6 +12,7 @@ use crate::check::{self, Check};
 use crate::face::ScannedFace;
 use crate::id::{FileKey, ReadAt, Sfnt, Stamp};
 use crate::traits;
+use crate::unnamed::{name_by_file, with_unnamed};
 use crate::webfont::{WebFont, font_bytes};
 
 /// How deep a walk goes below a library folder.
@@ -83,8 +84,9 @@ pub fn scan(roots: &[PathBuf]) -> Vec<FileEntry> {
 }
 
 /// The faces of the font file at `path` (a web font's from the plain font it holds); `None` when
-/// it is missing or not a regular file. A damaged font gives an entry without faces, and a
-/// warning in the log.
+/// it is missing or not a regular file. A font without a family name has the file's name without
+/// its extension as its family. A damaged font gives an entry without faces, and a warning in the
+/// log.
 pub fn read_file(path: &Path) -> Option<FileEntry> {
     let key = FileKey::at(path)?;
     // A suitcase's faces are analyzed as they are read, while their `sfnt` resources are loaded.
@@ -95,7 +97,7 @@ pub fn read_file(path: &Path) -> Option<FileEntry> {
         web_font_faces(path)
     } else {
         let infos = read_faces(path, Source::User);
-        std::fs::File::open(path).map(|mut file| faces_of(&mut file, infos)).unwrap_or_default()
+        std::fs::File::open(path).map(|mut file| faces_of(&mut file, infos, path)).unwrap_or_default()
     };
     if faces.is_empty() {
         log::warn!("{}: no readable font in it", path.display());
@@ -120,8 +122,10 @@ pub fn analyze_file(entry: &FileEntry) -> Option<FileEntry> {
     Some(FileEntry { key: entry.key.clone(), faces, analyzed: true, check: Some(check::check(&data)) })
 }
 
-/// The faces `infos` names of the font file or collection `font` reads.
-fn faces_of(font: &mut impl ReadAt, infos: Vec<FaceInfo>) -> Vec<ScannedFace> {
+/// The faces `infos` names of the font file or collection `font` reads, and those without a family
+/// name, named after the file at `path`.
+fn faces_of(font: &mut impl ReadAt, infos: Vec<FaceInfo>, path: &Path) -> Vec<ScannedFace> {
+    let infos = with_unnamed(font, infos);
     let mut read: Option<(u32, Option<Sfnt>)> = None;
     let mut faces = Vec::with_capacity(infos.len());
     for info in infos {
@@ -133,6 +137,7 @@ fn faces_of(font: &mut impl ReadAt, infos: Vec<FaceInfo>) -> Vec<ScannedFace> {
         let id = sfnt.face_id(&info.variations, info.postscript_name.as_deref());
         faces.push(ScannedFace::new(info, id, sfnt.name_table()));
     }
+    name_by_file(&mut faces, path);
     faces
 }
 
@@ -147,7 +152,7 @@ fn web_font_faces(path: &Path) -> Vec<ScannedFace> {
     };
     // The catalog only reads the faces of the bytes here; it scans nothing.
     let infos = Catalog::of_files(Vec::new()).add_bytes(data.clone(), Source::User, &Limits::default()).unwrap_or_default();
-    faces_of(&mut data.as_slice(), infos)
+    faces_of(&mut data.as_slice(), infos, path)
 }
 
 /// A suitcase font's faces, each identified by the bytes of its `sfnt` resource.

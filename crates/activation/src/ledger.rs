@@ -106,6 +106,13 @@ pub struct LedgerFile {
 }
 
 impl LedgerFile {
+    /// Whether `faces`, read from the content the record names, are its faces and more: the library
+    /// lists faces it didn't when the file was registered. A list without one of the recorded faces
+    /// is of a file that couldn't be read whole, and says nothing.
+    pub(crate) fn lacks(&self, faces: &[FaceId]) -> bool {
+        faces.len() > self.faces.len() && self.faces.iter().all(|face| faces.contains(face))
+    }
+
     /// Every path the system may list the registration by: the library's file, the file registered
     /// for it (for a web font, the plain font unpacked from it) and the link to that.
     pub fn listed_as(&self) -> impl Iterator<Item = &Path> {

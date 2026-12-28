@@ -14,6 +14,8 @@
 //! out, and changes only when the library's own files do.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::fs::File;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -332,6 +334,8 @@ struct Worker {
     unavailable: HashSet<PathBuf>,
     /// Files read lately, and when: polls look at them again until they stop changing.
     settling: HashMap<PathBuf, Instant>,
+    /// Outdated files that couldn't be read, each logged once.
+    unread: HashSet<PathBuf>,
     /// Library files read but not yet analyzed, in the order read.
     to_analyze: VecDeque<PathBuf>,
     /// The same for installed files: analyzed once the library's are.
@@ -372,6 +376,7 @@ impl Worker {
             folders: HashMap::new(),
             unavailable: HashSet::new(),
             settling: HashMap::new(),
+            unread: HashSet::new(),
             to_analyze: VecDeque::new(),
             to_analyze_installed: VecDeque::new(),
             published_at: Instant::now(),
@@ -761,24 +766,38 @@ impl Worker {
         let (mut reported, mut published) = (Instant::now(), Instant::now());
         let (mut done, stop) = (0, self.stop_check());
         for some in paths.chunks(parallel::threads() * READ_EACH) {
-            let Some(read) = parallel::map(some, &stop, |path| scan::read_file(path)) else { return };
-            for (path, entry) in some.iter().zip(read) {
-                match entry {
-                    Some(entry) => {
+            // An entry marked outdated whose file didn't change: while that can't be opened, or its
+            // first byte can't be read, the entry stays, and the next look at the file tries again.
+            let files = &self.files;
+            let keeps = |path: &Path| {
+                let marked = |entry: &Arc<FileEntry>| Stamp::at(path).is_some_and(|now| now.outdated() == entry.key.stamp);
+                files.get(path).is_some_and(marked) && !readable(path)
+            };
+            let read = parallel::map(some, &stop, |path| if keeps(path) { Read::Kept } else { scan::read_file(path).map_or(Read::Gone, Read::Fonts) });
+            let Some(read) = read else { return };
+            for (path, read) in some.iter().zip(read) {
+                match read {
+                    Read::Kept => {
+                        if self.unread.insert(path.clone()) {
+                            log::warn!("{}: can't be read now; keeping its fonts as last read", path.display());
+                        }
+                        continue;
+                    }
+                    Read::Fonts(entry) => {
                         if !entry.analyzed {
                             self.queue_analysis(path.clone());
                         }
                         self.files.insert(path.clone(), Arc::new(entry));
                         self.settling.insert(path.clone(), Instant::now());
                     }
-                    None => {
+                    Read::Gone => {
                         self.files.remove(path);
                     }
                 }
+                self.changed = true;
+                self.cache_behind();
             }
             done += some.len();
-            self.changed = true;
-            self.cache_behind();
             if published.elapsed() >= self.publish_pause(PARTIAL_PUBLISH) {
                 self.publish();
                 published = Instant::now();
@@ -959,6 +978,23 @@ impl Worker {
                 self.save_at = Some(Instant::now() + SAVE_RETRY);
             }
         }
+    }
+}
+
+/// What reading a file came to.
+enum Read {
+    /// It can't be read now, and its entry stays.
+    Kept,
+    Fonts(FileEntry),
+    /// It has no entry: it went, or is no font file.
+    Gone,
+}
+
+/// Whether the file at `path` can be opened now and its first byte read, or is empty or gone.
+fn readable(path: &Path) -> bool {
+    match File::open(path).and_then(|mut file| file.read(&mut [0])) {
+        Ok(_) => true,
+        Err(e) => e.kind() == ErrorKind::NotFound,
     }
 }
 

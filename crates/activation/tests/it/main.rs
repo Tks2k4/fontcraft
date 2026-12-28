@@ -239,6 +239,32 @@ fn second_instance_is_read_only_and_follows_the_first() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A file that is active already and has a face its record lacks: the record takes the face, and the
+/// system is not called.
+#[test]
+fn an_active_file_registered_with_more_faces_has_them_in_its_record() {
+    let root = temp_dir("more-faces");
+    let lib = Library::new(&root, 1);
+    let data = root.join("activation");
+    let os = Fake::default();
+    let mut journal = Journal::open(&data);
+    journal.apply(&os, Batch { want: vec![lib.face(0)], register: vec![lib.new_file(0)], ..Batch::default() }).unwrap();
+    let calls = os.calls().len();
+
+    let mut more = lib.new_file(0);
+    more.faces.insert(0, FaceId(9));
+    more.postscript.insert(0, String::new());
+    let mut fewer = lib.new_file(0);
+    (fewer.faces, fewer.postscript) = (Vec::new(), Vec::new());
+    for new in [more, fewer] {
+        journal.apply(&os, Batch { register: vec![new], ..Batch::default() }).unwrap();
+        let file = journal.ledger().file(&lib.files[0]).unwrap();
+        assert_eq!((file.faces.clone(), file.postscript.clone()), (vec![FaceId(9), lib.face(0)], vec![String::new(), "Font0".to_owned()]));
+    }
+    assert_eq!(os.calls().len(), calls);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A crash leaves the ledger naming our link under a name someone else's link now has (the system
 /// holds that name for another file): finishing the batch and reconciling leave the other link.
 #[test]
