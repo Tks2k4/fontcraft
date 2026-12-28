@@ -1891,9 +1891,8 @@ impl Worker {
     }
 
     /// Reads the files of `changed`, whose content changed after their checks, and activates their
-    /// faces again: a face the new content still holds (at the same place, with the same
-    /// PostScript name) is checked in it, any other is looked up anew. A file the user asked for by
-    /// name is used only for the faces asked for.
+    /// faces again: a face the new content still holds ([`pairs`]) is checked in it, any other is
+    /// looked up anew. A file the user asked for by name is used only for the faces asked for.
     fn check_again(&mut self, changed: Vec<Candidate>) {
         let mut fresh = Vec::new();
         let mut lost = Vec::new();
@@ -1933,12 +1932,11 @@ impl Worker {
                 }
                 continue;
             };
+            let held = pairs(&named(&c.entry), &named(&entry));
             let mut moves = Vec::new();
             for (old, face) in asked {
-                let was = c.entry.faces.iter().find(|f| f.id == face);
-                let now = was.and_then(|was| entry.faces.iter().find(|f| f.index == was.index && f.postscript_name == was.postscript_name));
-                match now {
-                    Some(now) => moves.push((old, now.id)),
+                match held.iter().find(|(was, _)| *was == face) {
+                    Some((_, now)) => moves.push((old, *now)),
                     None => lost.push(old),
                 }
             }
@@ -2226,17 +2224,32 @@ enum Reach {
     NotInLibrary,
 }
 
-/// The faces of `record` that `entry`, its file with new content, still holds (at the same place
-/// in the file, with the same PostScript name), as their old and new ids.
+/// The faces of `record` that `entry`, its file with new content, still holds ([`pairs`]).
 fn moved(record: &LedgerFile, entry: &FileEntry) -> Vec<(FaceId, FaceId)> {
-    record
-        .faces
-        .iter()
-        .zip(&record.postscript)
-        .zip(&entry.faces)
-        .filter(|((_, name), new)| new.postscript_name.as_deref().unwrap_or_default() == name.as_str())
-        .map(|((old, _), new)| (*old, new.id))
-        .collect()
+    let old: Vec<(FaceId, &str)> = record.faces.iter().copied().zip(record.postscript.iter().map(String::as_str)).collect();
+    pairs(&old, &named(entry))
+}
+
+/// The faces of `entry` with their PostScript names, empty for a face without one.
+fn named(entry: &FileEntry) -> Vec<(FaceId, &str)> {
+    entry.faces.iter().map(|face| (face.id, face.postscript_name.as_deref().unwrap_or_default())).collect()
+}
+
+/// The faces `old` of a file's content that its new content, with the faces `new`, still holds, as
+/// their old and new ids. Faces go together by PostScript name, those with the same name in their
+/// order, wherever they are in the file: a list can have faces the other lacks. Faces without a
+/// name go together in their order too, but only when both lists have as many of them, since
+/// nothing else tells which one was added or removed.
+fn pairs(old: &[(FaceId, &str)], new: &[(FaceId, &str)]) -> Vec<(FaceId, FaceId)> {
+    let unnamed = |faces: &[(FaceId, &str)]| faces.iter().filter(|(_, name)| name.is_empty()).count();
+    let mut left: HashMap<&str, VecDeque<FaceId>> = HashMap::new();
+    for &(id, name) in new {
+        left.entry(name).or_default().push_back(id);
+    }
+    if unnamed(old) != unnamed(new) {
+        left.remove("");
+    }
+    old.iter().filter_map(|&(id, name)| Some((id, left.get_mut(name)?.pop_front()?))).collect()
 }
 
 /// The integrity of a candidate's file: the library's result for it as read, else the ledger's
@@ -2319,6 +2332,31 @@ mod tests {
         queue.push_back(Request::Reconcile);
         push(&mut queue, Request::Activate(vec![FaceId(2)]));
         assert_eq!(queue.len(), 4, "a request in between keeps the earlier toggle");
+    }
+
+    /// The places of the old faces and of the new ones they go with, by their PostScript names.
+    #[test]
+    fn faces_go_with_those_of_the_new_content_that_have_their_names() {
+        type Case = (&'static [&'static str], &'static [&'static str], &'static [(u128, u128)]);
+        let cases: [Case; 12] = [
+            (&["A"], &["", "A"], &[(0, 1)]),
+            (&["A", "B"], &["A", "", "B"], &[(0, 0), (1, 2)]),
+            (&["A"], &["A", ""], &[(0, 0)]),
+            (&["A", "A"], &["", "A", "A"], &[(0, 1), (1, 2)]),
+            (&["A", "A"], &["A"], &[(0, 0)]),
+            (&["", ""], &["", ""], &[(0, 0), (1, 1)]),
+            (&["", ""], &["", "", ""], &[]),
+            (&["", "A"], &["B", "", "A"], &[(0, 1), (1, 2)]),
+            (&["", "A"], &["A"], &[(1, 0)]),
+            (&["A", "B", "C"], &["A", "C"], &[(0, 0), (2, 1)]),
+            (&["A", "B"], &["B", "A"], &[(0, 1), (1, 0)]),
+            (&["A"], &["B"], &[]),
+        ];
+        for (old, new, expected) in cases {
+            let faces = |names: &[&'static str], from: u128| (from..).map(FaceId).zip(names.iter().copied()).collect::<Vec<_>>();
+            let found: Vec<(u128, u128)> = pairs(&faces(old, 0), &faces(new, 100)).into_iter().map(|(old, new)| (old.0, new.0 - 100)).collect();
+            assert_eq!(found, expected, "{old:?} to {new:?}");
+        }
     }
 
     /// What one more request makes of a waiting activation from a file.

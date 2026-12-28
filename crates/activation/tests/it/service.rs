@@ -185,24 +185,53 @@ fn a_shared_file_stays_registered_until_its_last_wanted_face_goes() {
     assert!(os.registered().is_empty());
 }
 
+/// `entry` with a check that found nothing.
+fn sound(mut entry: FileEntry) -> FileEntry {
+    entry.check = Some(Check::Ok);
+    entry
+}
+
+/// `entry`, of one face, as a collection with the face `id` without a PostScript name before it.
+fn with_first(entry: &FileEntry, id: FaceId) -> FileEntry {
+    let mut entry = entry.clone();
+    let mut first = entry.faces[0].clone();
+    (first.id, first.postscript_name) = (id, None);
+    entry.faces[0].index = 1;
+    entry.faces.insert(0, first);
+    entry
+}
+
+/// The content of an active collection changes before the library listed all its faces, while it can
+/// be reached or while its folder is unavailable: the active face stays active under its new id.
+#[test]
+fn an_active_face_stays_active_when_its_changed_file_has_a_face_before_it() {
+    for away in [false, true] {
+        let setup = Setup::new("svc-changed-first");
+        let before = sound(setup.font("Pair.ttc", HACK_REGULAR));
+        let old = before.faces[0].id;
+        let os = Arc::new(Fake::default());
+        let service = setup.start(vec![before.clone()], &os);
+        run(&service, Request::Activate(vec![old]));
+        if away {
+            run(&service, Request::LibraryChanged(setup.snapshot(vec![before]), setup.status(true)));
+            assert!(os.registered().is_empty());
+        }
+
+        let changed = with_first(&sound(setup.font("Pair.ttc", &edited(HACK_REGULAR))), FaceId(u128::MAX - 2));
+        let (first, new) = (changed.faces[0].id, changed.faces[1].id);
+        run(&service, Request::LibraryChanged(setup.snapshot(vec![changed]), setup.status(false)));
+        let state = service.state();
+        assert_eq!((state.face(new), state.face(first)), (&FaceState::Active, &FaceState::Implied), "away: {away}");
+        assert!(setup.ledger().wants(new) && !setup.ledger().wants(old));
+    }
+}
+
 /// A face the library lists only later in an active file, before the one that is active: it shows
 /// as the system has it, and can be turned on, without a system call. When the content changes
 /// later, the active face stays active under its new id.
 #[test]
 fn a_face_listed_later_in_an_active_file_joins_its_record() {
     let setup = Setup::new("svc-later-face");
-    let sound = |mut entry: FileEntry| {
-        entry.check = Some(Check::Ok);
-        entry
-    };
-    let with_first = |entry: &FileEntry, id: FaceId| {
-        let mut entry = entry.clone();
-        let mut first = entry.faces[0].clone();
-        (first.id, first.postscript_name) = (id, None);
-        entry.faces[0].index = 1;
-        entry.faces.insert(0, first);
-        entry
-    };
     let before = sound(setup.font("Pair.ttc", HACK_REGULAR));
     let (a, b) = (before.faces[0].id, FaceId(u128::MAX - 1));
     let after = with_first(&before, b);
