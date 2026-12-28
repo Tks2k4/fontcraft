@@ -21,6 +21,7 @@ use super::smart_ui::Ask;
 use super::view::{SIZE_STEP, SIZES};
 use super::{Action, Library, Place};
 use crate::prefs::{Layout, SAMPLE_SIZE};
+use crate::updates::Offer;
 use crate::words::LibraryWords;
 
 /// The library's commands.
@@ -142,6 +143,17 @@ pub enum LibraryCommand {
     /// Look for a newer version of the app.
     #[command(modal = "in_dialogs", label = "Check for Updates…", icon = "refresh")]
     CheckForUpdates,
+    /// Install the newer version that was found, and start the app again. Works while that is on
+    /// offer.
+    #[command(modal = "in_dialogs", label = "Update and Restart", icon = "refresh")]
+    InstallUpdate,
+    /// Open the page of the newer version that was found, for a copy that can't replace itself.
+    /// Works while that is on offer.
+    #[command(modal = "in_dialogs", label = "Download Update", icon = "refresh")]
+    DownloadUpdate,
+    /// Close the app, so that the update that is ready installs. Works while that is on offer.
+    #[command(modal = "in_dialogs", label = "Restart to Update", icon = "refresh")]
+    RestartToUpdate,
     /// Show the About window.
     #[command(label = "About FontCraft", icon = "info")]
     About,
@@ -361,6 +373,8 @@ struct StatesKey {
     /// A family to print, and a print or a save under way.
     printable: bool,
     printing: bool,
+    /// What can be done about a newer version of the app.
+    update: Option<Offer>,
 }
 
 /// What activation can change of what a command would act on.
@@ -480,6 +494,7 @@ impl Commands {
             undo_trash: library.trash.undoable(),
             printable: library.shown_lead().is_some(),
             printing: library.printing.busy(),
+            update: library.updates.offer(),
         };
         if self.key.as_ref() == Some(&key) {
             return;
@@ -578,6 +593,13 @@ impl Commands {
             };
             states.set(LibraryCommand::DeleteDuplicateCopies, delete);
             states.set(LibraryCommand::UndoTrash, CommandState::new().enabled(key.undo_trash));
+            for (command, offer) in [
+                (LibraryCommand::InstallUpdate, Offer::Install),
+                (LibraryCommand::DownloadUpdate, Offer::Download),
+                (LibraryCommand::RestartToUpdate, Offer::Restart),
+            ] {
+                states.set(command, CommandState::new().enabled(key.update == Some(offer)));
+            }
             for command in [
                 LibraryCommand::PrintSpecimen,
                 LibraryCommand::PrintGlyphs,
@@ -804,6 +826,9 @@ impl Library {
             LibraryCommand::KeyboardShortcuts => self.ask(Action::Shortcuts),
             LibraryCommand::SearchGuide => self.ask(Action::SearchGuide),
             LibraryCommand::CheckForUpdates => self.updates.check_now(),
+            LibraryCommand::InstallUpdate => self.updates.take(Offer::Install),
+            LibraryCommand::DownloadUpdate => self.updates.take(Offer::Download),
+            LibraryCommand::RestartToUpdate => self.updates.take(Offer::Restart),
             LibraryCommand::CopyCss => super::export::copy_css(self, source),
             LibraryCommand::ExportCollection => super::export::ask_folder(self, source, super::export::Kind::Files),
             LibraryCommand::ExportWebKit => super::export::ask_folder(self, source, super::export::Kind::WebKit),

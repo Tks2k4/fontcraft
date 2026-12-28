@@ -469,8 +469,9 @@ impl ActivationService {
         self.thread.as_ref().is_some_and(|thread| !thread.is_finished())
     }
 
-    /// Whether a request waits or is being handled, which stopping the worker would drop or cut
-    /// short. A scan of the installed fonts alone changes nothing, and does not count.
+    /// Whether the worker has something to do, which stopping it would drop or cut short: a request
+    /// that waits or is being handled, and, while it runs, a pass of its own that reads the
+    /// installed fonts or follows another instance's changes, which is short.
     pub fn working(&self) -> bool {
         let queue = lock(&self.shared.queue);
         self.is_running() && (queue.busy || !queue.requests.is_empty())

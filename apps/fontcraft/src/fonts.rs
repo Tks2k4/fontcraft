@@ -119,6 +119,11 @@ impl FontsView {
         self.panel.search_from_host(text);
     }
 
+    /// Whether an install, removal or download of the panel is queued or running.
+    pub fn is_busy(&mut self) -> bool {
+        self.panel.is_busy()
+    }
+
     /// Fills `ui` with the panel.
     pub fn show(&mut self, ui: &mut Ui) {
         FontsPanelView::new(&mut self.panel).show(ui);

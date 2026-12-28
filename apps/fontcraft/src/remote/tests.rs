@@ -323,6 +323,34 @@ fn queued_installs_run_one_runner_in_request_order() {
     assert_eq!(rig.store.calls(), [Call::Install("Amiri".into()), Call::Install("Hack".into()), Call::MakeAvailable("Hack".into())]);
 }
 
+#[test]
+fn an_install_keeps_the_panel_busy_from_its_request_until_its_runner_has_ended() {
+    let deferred = Arc::new(Deferred::default());
+    let mut rig = setup_jobs("busy", Arc::new(MemorySections::default()), deferred.clone());
+    rig.allow();
+    // The runners spawned so far, except the framework's face loads.
+    let run_spawned = || {
+        let spawned: Vec<Task> = std::mem::take(&mut *deferred.0.lock().unwrap_or_else(PoisonError::into_inner))
+            .into_iter()
+            .filter(|(name, _)| name != FACE_JOBS)
+            .map(|(_, job)| job)
+            .collect();
+        let count = spawned.len();
+        for runner in spawned {
+            runner();
+        }
+        count
+    };
+    // The panel's own start-up work comes first.
+    run_spawned();
+    assert!(!rig.panel.borrow_mut().is_busy(), "nothing was asked for");
+    rig.click("Install");
+    assert!(rig.panel.borrow_mut().is_busy(), "the install waits for its runner");
+    assert_eq!(run_spawned(), 1, "one runner drains the queue");
+    // No pass of the panel has read the job's result yet, and the install is over all the same.
+    assert!(!rig.panel.borrow_mut().is_busy(), "the install ended");
+}
+
 impl Rig {
     /// The names of the family cards on screen.
     fn cards(&self) -> Vec<String> {

@@ -268,6 +268,9 @@ pub struct Library {
     pub(crate) rescan_said: bool,
     /// Updates of the app.
     pub(crate) updates: Updates,
+    /// Whether the Fonts panel has an install, removal or download queued or running, as the
+    /// window last said ([`Library::set_fonts_busy`]).
+    fonts_busy: bool,
     /// Whether a screen reader heard that many fonts are being activated, or deactivated.
     pub(crate) underway_said: Option<bool>,
     /// The activation worker and each family's activation summary.
@@ -412,6 +415,7 @@ impl Library {
             rescan_shown: None,
             rescan_said: false,
             updates: Updates::default(),
+            fonts_busy: false,
             underway_said: None,
             activation,
             installed,
@@ -674,11 +678,17 @@ impl Library {
         self.actions.push(action);
     }
 
+    /// Says whether the Fonts panel has an install, removal or download queued or running, which
+    /// the library does not see itself.
+    pub(crate) fn set_fonts_busy(&mut self, busy: bool) {
+        self.fonts_busy = busy;
+    }
+
     /// Whether something is under way that closing the app would cut short, so an update waits for it.
     pub(crate) fn working(&self) -> bool {
         let reading = self.service.rescanning() || self.service.status().progress.is_some();
         let files = self.exports.busy() || self.printing.busy() || self.import.busy(reading) || self.trash.busy();
-        files || self.duplicates.busy() || self.caches.busy() || self.activation.working()
+        files || self.duplicates.busy() || self.caches.busy() || self.activation.working() || self.fonts_busy
     }
 
     /// Carries out what the sidebar and the body asked for this pass, with the Host's file

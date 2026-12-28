@@ -4,6 +4,7 @@
 //! it once the app has closed. What it finds stands on Settings › About too, where the update can
 //! be started later. A version chosen in the launcher is left alone.
 
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
 use craft::egui::{Context, ViewportCommand, ViewportId};
@@ -48,15 +49,32 @@ pub struct Updates {
     check: bool,
     /// The offer the user took on Settings › About.
     taken: Option<Offer>,
-    /// The newest release's tag, with whether this copy can install it itself.
+    /// The newest release's tag, with whether this copy can install it itself, once read.
     installs: Option<(String, bool)>,
-    /// An update was installed or is being installed, so the app is to close.
+    /// The release's tag whose files a thread of its own reads for that, with its answer.
+    reading: Option<(String, Receiver<bool>)>,
+    /// An update is being installed, or is installed and waits for the app to close.
     installing: bool,
+    /// What a requested check came to as Settings › About last showed it, until the status changes
+    /// or another check is asked for. The user has read it there, so it opens no dialog.
+    on_about: Option<Status>,
+    /// What [`Updates::offer`] said at the end of the last pass.
+    offered: Option<Offer>,
 }
 
 impl Default for Updates {
     fn default() -> Self {
-        Updates { updater: Updater::new(&APP, VERSION), start: false, check: false, taken: None, installs: None, installing: false }
+        Updates {
+            updater: Updater::new(&APP, VERSION),
+            start: false,
+            check: false,
+            taken: None,
+            installs: None,
+            reading: None,
+            installing: false,
+            on_about: None,
+            offered: None,
+        }
     }
 }
 
@@ -71,9 +89,11 @@ impl Updates {
         self.check = true;
     }
 
-    /// Takes `offer` up, as the user asked on Settings › About.
+    /// Takes `offer` up, as the user asked on Settings › About, unless it is not on offer now.
     pub fn take(&mut self, offer: Offer) {
-        self.taken = Some(offer);
+        if self.offer() == Some(offer) {
+            self.taken = Some(offer);
+        }
     }
 
     /// What can be done about the newer version now.
@@ -85,6 +105,7 @@ impl Updates {
             return Some(Offer::Restart);
         }
         let release = self.updater.available()?;
+        // Until the files are read, this copy is not known to replace itself.
         let installs = self.installs.as_ref().is_some_and(|(tag, installs)| *tag == release.tag && *installs);
         Some(if installs { Offer::Install } else { Offer::Download })
     }
@@ -130,7 +151,8 @@ impl Updates {
     }
 
     /// One pass, before the window's dialogs show: starts the checks asked for, answers the dialogs
-    /// and shows what came of a check. While `about_shows` Settings › About says that itself.
+    /// and shows what came of a check. While `about_shows` Settings › About says that itself, and
+    /// what it showed opens no dialog afterwards.
     /// With `can_close` false the app has work under way that closing would cut short.
     pub fn pump(&mut self, ctx: &Context, dialogs: &mut DialogHost, about_shows: bool, can_close: bool) {
         // Answered before the dialog is kept open below, so an outcome that was closed stays closed.
@@ -143,19 +165,14 @@ impl Updates {
             None => {}
         }
         if std::mem::take(&mut self.check) {
+            // Its outcome is new, even when it comes to what the page showed before.
+            self.on_about = None;
             self.updater.check_now();
         } else if std::mem::take(&mut self.start) {
             self.updater.check_at_start();
         }
-        self.installing |= self.updater.is_installing();
         self.updater.tick(ctx);
-        if let Some(release) = self.updater.available()
-            && self.installs.as_ref().is_none_or(|(tag, _)| *tag != release.tag)
-        {
-            // It reads the installed files, so it is asked once for a release.
-            let installs = self_update::is_self_updating(&APP) && self_update::release_installs(&APP, release);
-            self.installs = Some((release.tag.clone(), installs));
-        }
+        self.read_installs(ctx);
         match self.taken.take() {
             Some(Offer::Install) => {
                 // The download may start while work is under way; the app closes only after it.
@@ -168,21 +185,39 @@ impl Updates {
             Some(Offer::Restart) => self.updater.restart_to_update(),
             None => {}
         }
-        if self.installing && !can_close {
-            // Not all work wakes the window as it ends, and the update waits for all of it.
-            ctx.request_repaint_after(WAITS);
-        }
         match self.updater.run(dialogs, can_close) {
             Action::OpenUrl(url) => open::request_open(ctx, open::OpenRequest::url(&url, true)),
             // The app closes as when the user closes it; the update installs once it has.
             Action::Close => ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close),
             _ => {}
         }
-        let shows = !about_shows && !self.updater.prompt_open() && *self.updater.status() != Status::Idle;
+        let running = self.updater.is_installing();
+        if running && !self.installing {
+            // However the installation started (this page, the check's dialog or the prompt), the
+            // status follows it: the updater turns it into Ready when it is done, and Restart to
+            // Update is offered when work holds the close. No check starts while it runs.
+            self.updater.check_now();
+        }
+        // Only a failed install ends it without an update waiting for the app to close.
+        self.installing = running || (self.installing && *self.updater.status() == Status::Ready);
+        if self.installing && !can_close {
+            // Not all work wakes the window as it ends, and the update waits for all of it.
+            ctx.request_repaint_after(WAITS);
+        }
+        let status = self.updater.status();
+        if about_shows {
+            self.on_about = Some(status.clone());
+        } else if self.on_about.as_ref().is_some_and(|seen| seen != status) {
+            self.on_about = None;
+        }
+        let read = self.on_about.as_ref() == Some(status);
+        let shows = !about_shows && !self.updater.prompt_open() && *status != Status::Idle && !read;
         if shows && !dialogs.is_open::<UpdateCheckDialog>() {
             dialogs.open(UpdateCheckDialog::new(VERSION));
         } else if !shows && dialogs.is_open::<UpdateCheckDialog>() {
             dialogs.cancel::<UpdateCheckDialog>(ctx);
+            // The app's own withdrawal is not the user's dismissal of the outcome.
+            let _ = dialogs.take::<UpdateCheckDialog>();
         }
         if let Some(dialog) = dialogs.get_mut::<UpdateCheckDialog>() {
             dialog.set_app(&APP);
@@ -190,11 +225,58 @@ impl Updates {
             dialog.set_installing(self.updater.is_installing());
             dialog.set_message(self.updater.status_message());
         }
+        // The command states, worked out before this pass, follow the offer in the next one.
+        let offer = self.offer();
+        if std::mem::replace(&mut self.offered, offer) != offer {
+            ctx.request_repaint();
+        }
+    }
+
+    /// Reads whether this copy can install the newest release itself, once for each release. It
+    /// reads the installed files, which can take long on slow storage, so a thread of its own does,
+    /// and until it has answered the release is offered as a download.
+    fn read_installs(&mut self, ctx: &Context) {
+        if let Some((tag, answer)) = &self.reading {
+            let installs = match answer.try_recv() {
+                Ok(installs) => Some(installs),
+                Err(TryRecvError::Disconnected) => Some(false),
+                Err(TryRecvError::Empty) => None,
+            };
+            if let Some(installs) = installs {
+                self.installs = Some((tag.clone(), installs));
+                self.reading = None;
+            }
+        }
+        let Some(release) = self.updater.available() else { return };
+        let known = |tag: Option<&String>| tag.is_some_and(|tag| *tag == release.tag);
+        if known(self.installs.as_ref().map(|(tag, _)| tag)) || known(self.reading.as_ref().map(|(tag, _)| tag)) {
+            return;
+        }
+        let (tx, answer) = channel();
+        let (asked, wake) = (release.clone(), ctx.clone());
+        let spawned = std::thread::Builder::new().name("update-install-read".into()).spawn(move || {
+            let installs = self_update::is_self_updating(&APP) && self_update::release_installs(&APP, &asked);
+            let _ = tx.send(installs);
+            wake.request_repaint();
+        });
+        match spawned {
+            Ok(_) => self.reading = Some((release.tag.clone(), answer)),
+            Err(e) => {
+                log::warn!("{} couldn't read whether it installs the update itself ({e})", APP.name);
+                self.installs = Some((release.tag.clone(), false));
+            }
+        }
     }
 
     /// The app is closing for good: an update that is ready installs once it has closed.
     pub fn closing(&mut self) {
         self.updater.start_pending_update();
+    }
+
+    /// What the last requested check came to.
+    #[cfg(test)]
+    pub fn status(&self) -> &Status {
+        self.updater.status()
     }
 
     /// The updater `updater`, whose copy of the app can install a release itself when `installs`.

@@ -11759,6 +11759,31 @@ fn tab_from_the_path_of_the_last_copy_drawn_goes_to_the_next_copy() {
 }
 
 #[test]
+fn tab_from_the_path_of_the_last_copy_of_the_list_does_not_go_back_to_that_copy() {
+    let (fonts, ledger) = (temp_folder("duplicates-end"), temp_folder("duplicates-end-ledger"));
+    let (mut fx, shared, ..) = library_with_sixty_duplicates(&fonts, &ledger);
+    open_settings_page(&mut fx, &shared, "Duplicates");
+    let list = shared.borrow_mut().as_mut().expect("open").duplicates();
+    let order: Vec<PathBuf> = list.iter().flat_map(|duplicate| duplicate.copies.iter().map(|copy| copy.path.clone())).collect();
+    let last = order.len() - 1;
+    let path = order[last].display().to_string();
+    let over = (Room::Window.size() / 2.0).to_pos2();
+    let shown = |fx: &Fixture| fx.texts().iter().find(|text| text.text == path).map(|text| text.rect.left_top() + vec2(4.0, 4.0));
+    for _ in 0..40 {
+        if shown(&fx).is_some() {
+            break;
+        }
+        fx.frame(vec![pointer::moved(over), pointer::wheel(-3000.0)]).settle();
+    }
+    let at = shown(&fx).expect("the end of the list is in view");
+    fx.frame(vec![pointer::moved(at), pointer::press(at)]);
+    fx.frame(vec![pointer::release(at)]).settle();
+    assert!(fx.focused_stop().is_some(), "the click gives the path the focus");
+    fx.key(Key::Tab, Modifiers::NONE).settle();
+    assert_ne!(focused_copy(&fx, &order), Some(last), "Tab goes forward, not back to the button of the copy it came from");
+}
+
+#[test]
 fn a_long_duplicates_list_is_read_only_for_its_page_and_draws_only_what_is_in_view() {
     let (fonts, ledger) = (temp_folder("duplicates-many"), temp_folder("duplicates-many-ledger"));
     let (mut fx, shared, copies) = library_with_sixty_duplicates(&fonts, &ledger);
@@ -11830,11 +11855,17 @@ fn the_about_page_looks_for_an_update_and_installs_the_one_it_finds() {
     settle_until(&mut fx, |fx| on_screen(fx, "Update and Restart"));
     assert!(fx.texts().iter().any(|painted| painted.text.contains("99.0.0")), "the new version is named: {:?}", seen(&fx));
 
-    shared.borrow_mut().as_mut().expect("open").updates.take(crate::updates::Offer::Install);
+    // The commands of the page's buttons, which an automation client fires as well.
+    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::RestartToUpdate, FireSource::Pointer);
+    fx.settle();
+    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::InstallUpdate, FireSource::Pointer);
     fx.settle();
     let held = shared.borrow();
     let updates = &held.as_ref().expect("open").updates;
     assert!(updates.offer().is_none(), "the update installs, and is not offered again meanwhile");
+    // The status follows the installation, which turns it into the update that waits for the app to close
+    // and not into one that is still on offer.
+    assert_eq!(*updates.status(), craft::update::updater::Status::Installing, "{:?}", seen(&fx));
 }
 
 #[test]

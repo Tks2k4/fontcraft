@@ -233,7 +233,9 @@ impl ShellApp for FontCraft {
         self.views.library.announce_activation(ui.ctx(), &words, env.format());
         crate::settings::show(ui, &mut self.views.library, &self.settings, &mut self.look, &mut self.views.fonts, &self.language);
         self.commands.update(&self.views.library, &words);
+        let fonts_busy = self.views.fonts.is_busy();
         let library = &mut self.views.library;
+        library.set_fonts_busy(fonts_busy);
         let (host, panels) = (&self.host, &mut self.panels);
         WindowDialogs::of(ui.ctx(), &WindowKey::main()).with(|dialogs| {
             library.act(host, dialogs, &words, &cancel, env.format());
