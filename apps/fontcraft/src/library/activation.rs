@@ -16,7 +16,7 @@ use craft::ui::contract::{Politeness, announce};
 use craft::ui::runtime::env::Label;
 use craft_font_activation::conflicts::{Origin as PlaceOrigin, Places, system_catalog};
 use craft_font_activation::{
-    ActivationService, ActivationState, Blocked, Config, Disabled, FaceState, LedgerFile, LedgerStore, OsFonts, ReadOnly, Refused, Request,
+    ActivationService, ActivationState, Blocked, Config, Disabled, FaceState, LedgerFile, LedgerStore, OsFonts, Progress, ReadOnly, Refused, Request,
 };
 use craft_font_library::{ActivationIndex, FaceActivity, FaceId, FamilyKey, Origin, Snapshot, Stamp, Status, View};
 
@@ -266,6 +266,33 @@ pub struct Outcome {
     pub skipped: usize,
 }
 
+/// The least fonts whose activation or deactivation shows that it goes on, and the least files of
+/// it that show how far it has come: fewer are done before a bar could be read.
+const SHOWS_PROGRESS: usize = 10;
+
+/// Many fonts being activated or deactivated, for the status bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Underway {
+    /// They are being activated; else deactivated.
+    pub activate: bool,
+    /// How many files are done, and of how many, once the system has answered for some. A file
+    /// holds at least one font.
+    pub counts: Option<(usize, usize)>,
+}
+
+/// What the status bar shows of `step` of the system calls, which counts files. `asked` is the
+/// direction and number of the fonts of the request followed. Many files show how far it has come;
+/// many fonts in few files, which one font each could not fill, show that it goes on.
+fn step_underway(step: Progress, asked: Option<(bool, usize)>) -> Option<Underway> {
+    if step.total >= SHOWS_PROGRESS {
+        let counts = (step.done > 0).then_some((step.done, step.total));
+        return Some(Underway { activate: step.activate, counts });
+    }
+    asked
+        .is_some_and(|(activate, fonts)| activate == step.activate && fonts >= SHOWS_PROGRESS)
+        .then_some(Underway { activate: step.activate, counts: None })
+}
+
 /// The activation worker and what the window reads of it.
 pub struct Activation {
     service: ActivationService,
@@ -334,6 +361,23 @@ impl Activation {
         let done = batch.faces.iter().filter(|(face, file)| reached(*face, file.as_deref())).count();
         self.outcome = Some(Outcome { activate: batch.activate, done, skipped: batch.faces.len() - done });
         self.batch = None;
+    }
+
+    /// The activation or deactivation of many fonts that is under way. One that waits for an answer
+    /// of the user's is not.
+    pub fn underway(&self) -> Option<Underway> {
+        if !self.service.is_running() {
+            return None;
+        }
+        // A file can hold many fonts: a step of few files still belongs to the fonts asked for.
+        let asked = self.batch.as_ref().map(|batch| (batch.activate, batch.faces.len()));
+        if let Some(shown) = self.service.progress().and_then(|step| step_underway(step, asked)) {
+            return Some(shown);
+        }
+        // Nothing is asked of the user before a deactivation, so its fonts wait for the worker alone.
+        let batch = self.batch.as_ref().filter(|batch| !batch.activate && batch.faces.len() >= SHOWS_PROGRESS)?;
+        let waits = batch.faces.iter().any(|(face, _)| *self.state.face(*face) == FaceState::Pending);
+        waits.then_some(Underway { activate: false, counts: None })
     }
 
     /// The summary of every family of the shown snapshot.
@@ -430,6 +474,11 @@ impl Activation {
     /// The result of the last request once it finished, once.
     pub fn take_outcome(&mut self) -> Option<Outcome> {
         self.outcome.take()
+    }
+
+    /// Whether the worker has requests to handle ([`ActivationService::working`]).
+    pub fn working(&self) -> bool {
+        self.service.working()
     }
 
     /// Waits until the worker handled every request, at most `timeout`.
@@ -674,8 +723,23 @@ mod tests {
     use craft_font_library::Stamp;
     use epaint_default_fonts::{HACK_REGULAR, UBUNTU_LIGHT};
 
-    use super::{Disabled, InstalledFonts, Setup};
+    use craft_font_activation::Progress;
+
+    use super::{Disabled, InstalledFonts, Setup, step_underway};
     use crate::library::flow_tests::temp_folder;
+
+    #[test]
+    fn many_fonts_in_few_files_show_that_they_go_on_without_counts_and_many_files_show_how_far() {
+        let step = |activate, done, total| Progress { activate, done, total };
+        for activate in [true, false] {
+            let few_files = step_underway(step(activate, 0, 3), Some((activate, 12))).expect("12 fonts in 3 files go on");
+            assert_eq!((few_files.activate, few_files.counts), (activate, None));
+            assert!(step_underway(step(activate, 0, 3), Some((activate, 5))).is_none(), "5 fonts are too few");
+            assert!(step_underway(step(activate, 0, 3), Some((!activate, 12))).is_none(), "the fonts asked for go the other way");
+            let many_files = step_underway(step(activate, 4, 12), None).expect("12 files show how far it has come");
+            assert_eq!(many_files.counts, Some((4, 12)));
+        }
+    }
 
     /// A ledger with the file at `path` active.
     fn ledger_of(path: &Path) -> Ledger {

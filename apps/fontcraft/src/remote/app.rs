@@ -540,6 +540,14 @@ impl FontsPanel {
         self.sources_job.is_some()
     }
 
+    /// Whether an install, removal, download or source fetch is queued or running, so a window that
+    /// closes now cuts it short. It takes in a source fetch's answer first: the panel does that only
+    /// while it shows, and a fetch whose answer nobody reads is over.
+    pub fn is_busy(&mut self) -> bool {
+        self.poll_sources();
+        self.jobs.busy() || self.fetching_sources()
+    }
+
     pub(crate) fn poll_sources(&mut self) {
         let Some(rx) = &self.sources_job else { return };
         match rx.try_recv() {
