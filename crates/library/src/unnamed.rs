@@ -9,7 +9,7 @@ use std::path::Path;
 
 use craft::font_catalog::{Catalog, FaceInfo, Limits, Source};
 
-use crate::face::{ScannedFace, fold};
+use crate::face::{FaceFlags, ScannedFace, fold};
 use crate::id::{MAX_TABLE, ReadAt, Table, directory};
 
 /// The family of a face without one until [`name_by_file`] names it: a private-use character. The
@@ -81,6 +81,7 @@ pub(crate) fn name_by_file(faces: &mut [ScannedFace], path: &Path) {
             // An instance without a PostScript name of its own is called by its family and style.
             if let Some(style) = face.postscript_name.as_deref().and_then(|name| name.strip_prefix(UNNAMED)) {
                 face.postscript_name = Some(format!("{}{style}", family.replace(' ', "")));
+                face.flags = face.flags.with(FaceFlags::FILE_POSTSCRIPT, true);
             }
             face.family.clone_from(&family);
         }
@@ -350,5 +351,21 @@ pub(crate) mod tests {
         let ids = |entry: &FileEntry| entry.faces.iter().map(|face| face.id).collect::<Vec<_>>();
         assert_eq!(ids(&before), ids(&after));
         assert_ne!(ids(&before)[0], ids(&before)[1]);
+    }
+
+    /// The instance's PostScript name is name 258, spelled as one made from the file's name would be.
+    #[test]
+    fn a_postscript_name_the_font_has_is_not_taken_for_one_made_from_the_file_name() {
+        let mut fvar: Vec<u8> = [1u16, 0, 16, 2, 1, 20, 1, 10].into_iter().flat_map(u16::to_be_bytes).collect();
+        fvar.extend_from_slice(b"wght");
+        fvar.extend([400u16, 0, 400, 0, 700, 0, 0, 256, 257, 0, 700, 0, 258].into_iter().flat_map(u16::to_be_bytes));
+        let font = hack(Some(&[(257, "Bold"), (258, "Own-Bold")]), &[(*b"fvar", fvar)]);
+        let entry = read_as("Own.woff", &woff(&font));
+        let instance = &entry.faces[1];
+        assert_eq!((instance.family.as_str(), instance.postscript_name.as_deref()), ("Own", Some("Own-Bold")));
+        assert!(!instance.postscript_from_file());
+
+        let font = hack(Some(&[(257, "Bold")]), &[(*b"fvar", weights())]);
+        assert!(read_as("Made.woff", &woff(&font)).faces[1].postscript_from_file());
     }
 }

@@ -1893,12 +1893,12 @@ fn without(font: &[u8], tag: &[u8; 4]) -> Vec<u8> {
     font
 }
 
-/// A web font without names is in a file called as an installed family, as a kind of font, or as
+/// A web font without names is in a file called as an installed font, as a kind of font, or as
 /// neither: the first two wait for the user, whose "activate anyway" is remembered.
 #[test]
-fn an_unnamed_web_font_called_as_an_installed_family_waits_for_the_user() {
-    for (file, asks) in [("hack.woff", true), ("monospace.woff", true), ("other.woff", false)] {
-        let mut setup = Setup::new("svc-woff-family");
+fn an_unnamed_web_font_called_as_an_installed_font_waits_for_the_user() {
+    for (file, asks) in [("hack.woff", true), ("Hack-Regular.woff", true), ("monospace.woff", true), ("other.woff", false)] {
+        let mut setup = Setup::new("svc-woff-called");
         setup.install("Hack-Regular.ttf", HACK_REGULAR);
         let entry = setup.font(file, &woff(&without(UBUNTU_LIGHT, b"name")));
         let (face, path) = (entry.faces[0].id, entry.key.path.clone());
@@ -1916,6 +1916,33 @@ fn an_unnamed_web_font_called_as_an_installed_family_waits_for_the_user() {
         }
         assert_eq!(service.state().face(face), &FaceState::Active, "{file}");
     }
+}
+
+/// The file of an active web font without names is renamed to an installed font's name, which the font
+/// would take: it goes off until the user answers.
+#[test]
+fn an_active_unnamed_web_font_renamed_to_an_installed_name_waits_for_the_user() {
+    let mut setup = Setup::new("svc-woff-renamed");
+    setup.install("Hack-Regular.ttf", HACK_REGULAR);
+    let entry = setup.font("other.woff", &woff(&without(UBUNTU_LIGHT, b"name")));
+    let (face, old) = (entry.faces[0].id, entry.key.path.clone());
+    let os = Arc::new(Fake::default());
+    let service = setup.start(vec![entry], &os);
+    run(&service, Request::Activate(vec![face]));
+    assert_eq!(service.state().face(face), &FaceState::Active);
+
+    let path = setup.library.join("hack regular.woff");
+    std::fs::rename(&old, &path).unwrap();
+    let renamed = read_file(&path).unwrap();
+    assert_eq!(renamed.faces[0].id, face);
+    run(&service, Request::LibraryChanged(setup.snapshot(vec![renamed]), setup.status(false)));
+    let decision = service.state().decision.clone().expect("a decision");
+    assert!(os.registered().is_empty());
+
+    let answer = Resolution::Finding { path, face, answer: Answer::ActivateAnyway };
+    run(&service, Request::Resolve(Answers { decision: decision.id, answers: vec![answer] }));
+    assert_eq!(service.state().face(face), &FaceState::Active);
+    assert_eq!(os.registered().len(), 1);
 }
 
 /// Two web fonts with one file name and no names inside: each is activated as a plain font named after
