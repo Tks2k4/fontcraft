@@ -5,7 +5,7 @@
 //! be started later. A version chosen in the launcher is left alone.
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use craft::egui::{Context, ViewportCommand, ViewportId};
 use craft::ui::dialog::{DialogHost, DialogResult};
@@ -22,6 +22,9 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// How soon an update that waits for running work looks again whether it is over.
 const WAITS: Duration = Duration::from_millis(250);
+
+/// How long after a check began its answer is waited for: past the longest the check takes.
+const LOOKS: Duration = Duration::from_secs(30);
 
 /// FontCraft as the updater knows it.
 static APP: App = App {
@@ -53,6 +56,8 @@ pub struct Updates {
     installs: Option<(String, bool)>,
     /// The release's tag whose files a thread of its own reads for that, with its answer.
     reading: Option<(String, Receiver<bool>)>,
+    /// The app was asked to close, so the update that is ready installs.
+    closes: bool,
     /// An update is being installed, or is installed and waits for the app to close.
     installing: bool,
     /// What a requested check came to as Settings › About last showed it, until the status changes
@@ -60,6 +65,8 @@ pub struct Updates {
     on_about: Option<Status>,
     /// What [`Updates::offer`] said at the end of the last pass.
     offered: Option<Offer>,
+    /// Until when the answer of a check that began is waited for.
+    looks_until: Option<Instant>,
 }
 
 impl Default for Updates {
@@ -71,9 +78,11 @@ impl Default for Updates {
             taken: None,
             installs: None,
             reading: None,
+            closes: false,
             installing: false,
             on_about: None,
             offered: None,
+            looks_until: None,
         }
     }
 }
@@ -82,6 +91,19 @@ impl Updates {
     /// Looks for a newer version once, and says nothing unless there is one.
     pub fn check_at_start(&mut self) {
         self.start = true;
+    }
+
+    /// Whether the app was asked to close for an update since the last call. It ends then, also when
+    /// closing the window would keep it in the system tray.
+    pub fn take_close(&mut self) -> bool {
+        std::mem::take(&mut self.closes)
+    }
+
+    /// Whether the updater has work to do in a pass: a check or an installation to start, or one to
+    /// pick up. While the window is hidden in the tray no pass runs unless it is asked for.
+    pub fn pending(&self) -> bool {
+        let looking = self.looks_until.is_some_and(|until| Instant::now() < until);
+        self.start || self.check || self.taken.is_some() || self.updater.is_installing() || *self.updater.status() == Status::Checking || looking
     }
 
     /// Looks for a newer version now, and says what came of it.
@@ -168,8 +190,10 @@ impl Updates {
             // Its outcome is new, even when it comes to what the page showed before.
             self.on_about = None;
             self.updater.check_now();
+            self.looks_until = Some(Instant::now() + LOOKS);
         } else if std::mem::take(&mut self.start) {
             self.updater.check_at_start();
+            self.looks_until = Some(Instant::now() + LOOKS);
         }
         self.updater.tick(ctx);
         self.read_installs(ctx);
@@ -188,7 +212,10 @@ impl Updates {
         match self.updater.run(dialogs, can_close) {
             Action::OpenUrl(url) => open::request_open(ctx, open::OpenRequest::url(&url, true)),
             // The app closes as when the user closes it; the update installs once it has.
-            Action::Close => ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close),
+            Action::Close => {
+                self.closes = true;
+                ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
+            }
             _ => {}
         }
         let running = self.updater.is_installing();
