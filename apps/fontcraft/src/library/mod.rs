@@ -781,6 +781,7 @@ impl Library {
         }
         if added {
             self.service.set_roots(roots_of(&self.marks));
+            self.sidebar.reveal(sidebar::Head::Folders);
         }
     }
 
