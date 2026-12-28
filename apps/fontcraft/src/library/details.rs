@@ -339,8 +339,7 @@ fn fill(ui: &mut Ui, library: &mut Library) {
     let mut preview = std::mem::take(&mut library.details.preview);
     preview.of(&key);
     library.refresh_sources(&words);
-    scrolls::panel(ui, words.details.clone(), |ui| {
-        let visible = scrolls::room_in_view(ui);
+    scrolls::panel(ui, words.details.clone(), |ui, visible| {
         header(ui, library, &snapshot, family, &words);
         activation_line(ui, library, &snapshot, family, &words, focus);
         marks(ui, library, &snapshot, family, &words);

@@ -17,14 +17,21 @@ pub fn padded(ui: &mut Ui, column: Stack<'_>, gap: Gap, mut body: impl FnMut(&mu
     });
 }
 
-/// Shows `body` in a panel named `name`, whose column inside pads and scrolls instead of the panel.
-pub fn panel(ui: &mut Ui, name: Label, mut body: impl FnMut(&mut Ui)) {
-    Panel::new(name).pad(Pad::None).show(ui, |ui, _| padded(ui, Stack::new().fill(), Gap::Row, &mut body));
+/// Shows `body` in a panel named `name`, padded with its content in a column inside the panel's own scrolling body, so
+/// the padding at the sides scrolls with the content. `body` gets the height the panel shows for the column's content,
+/// the panel's view less the column's padding above and below. The window fixes that height, where the column's own
+/// view grows with its content.
+pub fn panel(ui: &mut Ui, name: Label, mut body: impl FnMut(&mut Ui, f32)) {
+    Panel::new(name).pad(Pad::None).show(ui, |ui, _| {
+        let pad = Env::of(ui).tokens.space.pad.regular;
+        let shown = (room_in_view(ui) - 2.0 * pad).max(0.0);
+        padded(ui, Stack::new().fill(), Gap::Row, |ui| body(ui, shown));
+    });
 }
 
 /// The height the scrolling area around `ui` shows from here down, also in the run that measures its content, whose
 /// clip has no end.
-pub fn room_in_view(ui: &Ui) -> f32 {
+fn room_in_view(ui: &Ui) -> f32 {
     view_room(ui, &Env::of(ui), Axis::Y).unwrap_or_else(|| ui.clip_rect().height())
 }
 
@@ -34,7 +41,10 @@ pub fn nested(ui: &mut Ui, column: Stack<'_>, gap: Gap, mut body: impl FnMut(&mu
     column.scroll(Scroll::vertical()).show(ui, |ui, _| clear_of_bar(ui, gap, &mut body));
 }
 
-/// Shows `body` a row's gap short of the end edge, where the bar of the scrolling area around it is.
+/// Shows `body` a row's gap short of the end edge, where the bar of the scrolling area around it is. The gap stays
+/// while the content fits and no bar shows: the area takes the bar's lane only once its content overflows, so a gap that
+/// came and went with the bar would depend on the last pass's overflow and move the wrapping of the text a pass behind
+/// it. With one gap throughout, the bar's lane is all that changes when it appears.
 pub fn clear_of_bar(ui: &mut Ui, gap: Gap, mut body: impl FnMut(&mut Ui)) {
     Row::new().fill_width().gap(Gap::Row).show(ui, |ui, _| {
         Stack::new().fill_width().gap(gap).show(ui, |ui, _| body(ui));
