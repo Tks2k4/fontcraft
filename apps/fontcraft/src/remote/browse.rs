@@ -26,6 +26,7 @@ use craft::ui::pickers::Select;
 use craft::ui::primitives::TextRun;
 use craft::ui::runtime::commands::{self, FireSource};
 use craft::ui::runtime::env::{Env, Label};
+use craft::ui::runtime::focus::{self, FocusTarget};
 use craft::ui::sections::{HeaderStrength, Section};
 use craft::ui::style::{ComponentStyle, Ink, RuleKind, Stateful, StyleCx, TextLook, TypeRole, Variant};
 use craft::ui::tabs::{DialogTabLook, Tab as TabItem, TabStrip};
@@ -58,7 +59,7 @@ pub(crate) const SCAN_POLL_SECONDS: f64 = 0.1;
 pub use cards::{CardData, CardEvent, CardKeys, CardState, FamilyCard, FamilyCards};
 
 craft::ui::words! {
-    /// The words of the panel's tabs, filters, toolbar, notes and family cards.
+    /// The words of the panel's tabs, filters, notes and family cards.
     pub struct FontsBrowseWords {
         tabs: "fontsBrowse.tabs" = "Fonts";
         tab_browse: "fontsBrowse.tabBrowse" = "Browse";
@@ -133,6 +134,12 @@ craft::ui::words! {
         not_curated_tip: "fontsBrowse.notCuratedTip" = "This family comes from a source you added. Craft doesn't review it.";
         card_sample: "fontsBrowse.cardSample" = "Sample";
     }
+}
+
+/// The id of the catalogue's list of families. It is fixed, so the list can take the keyboard focus from the chip that
+/// goes with the last filter.
+fn cards_id() -> Id {
+    Id::unique("fonts-catalogue-cards")
 }
 
 /// The tabs in display order.
@@ -336,7 +343,7 @@ impl FontsPanel {
     }
 
     /// Clears the filters the catalogue is narrowed by. What the library alone filters by stays.
-    fn clear_filters(&mut self) {
+    pub(crate) fn clear_filters(&mut self) {
         self.source = None;
         self.show = ShowFilter::All;
         self.query.language = None;
@@ -348,8 +355,22 @@ impl FontsPanel {
         filters.looks.retain(|range| !MEASURES.contains(&range.measure));
     }
 
-    /// The chips of the filters set, as over the library's families; nothing while none is.
-    fn filter_chips(&mut self, ui: &mut Ui, texts: &Texts<'_>) {
+    /// Whether a filter narrows the catalogue that [`FontsPanel::clear_filters`] takes out.
+    pub(crate) fn narrowed(&self) -> bool {
+        let filters = &self.view.filters;
+        self.source.is_some()
+            || self.show != ShowFilter::All
+            || self.query.language.is_some()
+            || !filters.categories().is_empty()
+            || !filters.language.trim().is_empty()
+            || filters.every_char
+            || !filters.properties.is_empty()
+            || filters.looks.iter().any(|range| MEASURES.contains(&range.measure) && range.narrows())
+    }
+
+    /// The chips of the filters set, as over the library's families; nothing while none is. Focus moves to the families
+    /// when the row goes, or to the search field `search` while there are none to show.
+    fn filter_chips(&mut self, ui: &mut Ui, texts: &Texts<'_>, search: Id) {
         let chosen = self.chosen(texts);
         if chosen.is_empty() {
             return;
@@ -360,6 +381,11 @@ impl FontsPanel {
         }
         if chips.clear {
             self.clear_filters();
+        }
+        if (chips.removed.is_some() || chips.clear) && self.chosen(texts).is_empty() {
+            let field = if self.host_search { crate::library::topbar::search_id() } else { search };
+            let target = if self.results.is_empty() { field } else { cards_id() };
+            focus::request(ui.ctx(), FocusTarget::Id(target));
         }
     }
 
@@ -379,10 +405,10 @@ impl FontsPanel {
 
     /// The filters set, the notices and the cards; the positions of the catalogue cards on screen, or `None` while it shows
     /// none.
-    pub(crate) fn main(&mut self, ui: &mut Ui, texts: &Texts<'_>, folder: &Folder, host: Option<&Arc<Host>>) -> Option<Range<usize>> {
+    pub(crate) fn main(&mut self, ui: &mut Ui, texts: &Texts<'_>, folder: &Folder, host: Option<&Arc<Host>>, search: Id) -> Option<Range<usize>> {
         let shown = Stack::new().fill().show(ui, |ui, _| {
             if self.tab == Tab::Catalogue {
-                self.filter_chips(ui, texts);
+                self.filter_chips(ui, texts, search);
             }
             self.subsets.typed(format!("{:?}\n{}\n{}", self.query.language, self.view.rtl, self.view.sample));
             if let Some(problem) = &self.notice {
@@ -450,7 +476,9 @@ impl FontsPanel {
         let shown = {
             let me = &*self;
             let keys = CardKeys::new(&results, |i| index.families().get(i).map(|f| f.family.as_str()));
-            FamilyCards::new(browse.cards.clone()).show_items(ui, &keys, &mut |key, _| FamilyCard::new(me.catalogue_card(&index, *key, texts)))
+            FamilyCards::new(browse.cards.clone())
+                .id(cards_id())
+                .show_items(ui, &keys, &mut |key, _| FamilyCard::new(me.catalogue_card(&index, *key, texts)))
         };
         for event in shown.events {
             match event {
@@ -531,7 +559,7 @@ impl FontsPanel {
         self.sample_for(samples::of_family(index, family), scripts, family.scripts.iter().map(String::as_str))
     }
 
-    /// The sample the installed family `name` shows: that of the index's family of the name, else the preset's.
+    /// The sample the installed family `name` shows: that of the index's family of the name, else the one for no family.
     pub(crate) fn installed_sample(&self, name: &str) -> String {
         let index = self.index();
         let family = index.as_deref().and_then(|index| Some((index, index.family(name)?)));

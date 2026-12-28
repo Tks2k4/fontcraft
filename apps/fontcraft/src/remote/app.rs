@@ -59,7 +59,7 @@ const FILTERS: f32 = 248.0;
 const NARROW_FILTERS: f32 = 212.0;
 
 /// The filters column `filters` wide, the line beside it in the room of the row gap that used to part them, and the
-/// list and toolbar in the rest, for a grid with no gaps.
+/// list in the rest, for a grid with no gaps.
 fn panes(filters: f32, gap: f32) -> [ColumnWidth; 3] {
     [ColumnWidth::Fixed(filters), ColumnWidth::Fixed(gap), ColumnWidth::fill(1.0)]
 }
@@ -312,6 +312,13 @@ impl Fit {
     fn lacks(&self, i: usize) -> bool {
         self.missing.get(&i).is_some_and(|missing| *missing > 0)
     }
+}
+
+/// Whether the family at `i` in `facts` shows the typed text, given the scripts `own` whose families show a sentence of
+/// their own in place of it ([`FontsPanel::own_scripts`]): those, which lack nothing of the typed text, aren't judged
+/// by it.
+fn shows_typed(facts: &[FamilyFacts], own: u128, i: usize) -> bool {
+    own == 0 || facts.get(i).is_some_and(|facts| !facts.has_script_in(own))
 }
 
 /// What the results were worked out for: the search, the panel's own filters, the installed fonts, the library's
@@ -859,8 +866,6 @@ impl FontsPanel {
             return;
         }
         self.installed_generation = Some(generation);
-        // Another font may draw a family now, so what the families lack is looked at again.
-        self.fit = Fit::default();
         let faces = self.catalog.faces();
         self.installed = group(&faces);
         self.installed_by_name.clear();
@@ -875,6 +880,13 @@ impl FontsPanel {
                 by_postscript.entry(name.to_lowercase()).or_default().push(face.clone());
             }
         }
+        // What was read of the index's font stops being valid for a family another font now draws, one of its name from
+        // outside the font store, which may have other characters. The others keep what was found.
+        match &self.catalogue {
+            Ok(c) => self.fit.missing.retain(|&i, _| !own_faces(&self.installed_by_name, &c.index, i).any(|face| face.source != Source::Store)),
+            Err(_) => self.fit.missing.clear(),
+        }
+        self.fit.lacking = self.fit.missing.values().filter(|&&missing| missing > 0).count();
     }
 
     fn refresh_results(&mut self) {
@@ -889,6 +901,7 @@ impl FontsPanel {
             return;
         }
         let every_char = key.5.is_some();
+        let own = self.own_scripts();
         let from = |i: usize, source: &Option<String>| source.as_ref().is_none_or(|s| c.index.families().get(i).is_some_and(|f| &f.source == s));
         let by_name = &self.installed_by_name;
         let installed = |i: usize| own_faces(by_name, &c.index, i).next().is_some();
@@ -896,7 +909,7 @@ impl FontsPanel {
             .search
             .families(&c.index, &self.query)
             .into_iter()
-            .filter(|&i| from(i, &self.source) && !(every_char && self.fit.lacks(i) && self.shows_typed(&c.index, i)));
+            .filter(|&i| from(i, &self.source) && !(every_char && self.fit.lacks(i) && shows_typed(&c.facts, own, i)));
         let asked = Asked { filters: &self.view.filters, show: self.show, installed: &installed };
         let found = facets::find(&c.facts, candidates, &asked);
         (self.results, self.counts, self.show_counts) = (found.families, found.counts, found.shows);
@@ -932,13 +945,14 @@ impl FontsPanel {
             return 0;
         }
         let Ok(c) = &self.catalogue else { return 0 };
-        self.results.iter().filter(|&&i| !self.fit.missing.contains_key(&i) && self.shows_typed(&c.index, i)).count()
+        let own = self.own_scripts();
+        self.results.iter().filter(|&&i| !self.fit.missing.contains_key(&i) && shows_typed(&c.facts, own, i)).count()
     }
 
-    /// Whether the family at `i` in `index` shows the typed text: with right-to-left samples, a family for a
-    /// right-to-left script shows its own sentence in place of another text, which it lacks nothing of.
-    fn shows_typed(&self, index: &Index, i: usize) -> bool {
-        !self.view.rtl || index.families().get(i).is_some_and(|family| self.judges(&self.family_sample(index, family)))
+    /// The scripts whose families show a sentence of their own in place of the typed text: with right-to-left samples,
+    /// the right-to-left ones, for text that isn't right to left itself.
+    fn own_scripts(&self) -> u128 {
+        samples::own_scripts(samples::typed(&self.view.sample), Pick::of(&self.view))
     }
 
     /// Whether `i` was already looked at for the typed text.
@@ -969,17 +983,24 @@ impl FontsPanel {
 
     /// The sample for a family with the scripts `codes`, in the library's bits `scripts`, whose own sample in the index
     /// is `own`: what the library's view has it show ([`samples::for_family`]), and with no text typed a sentence in the
-    /// language filtered by, else its own.
+    /// language filtered by, else its own. With right-to-left samples and no text typed, a language that reads right to
+    /// left (Persian, Urdu) gives its own sentence in place of its script's.
     pub(crate) fn sample_for<'a>(&self, own: Option<&str>, scripts: u128, codes: impl IntoIterator<Item = &'a str>) -> String {
         let pick = Pick::of(&self.view);
         let typed = samples::typed(&self.view.sample);
+        let language = self.catalogue.as_ref().ok().zip(self.query.language).and_then(|(c, l)| c.index.languages().get(l));
+        let language = language.and_then(|l| index_samples::for_language(&l.id));
+        if typed.is_empty()
+            && pick.rtl
+            && let Some(sentence) = language.filter(|sentence| samples::reads_rtl(sentence))
+        {
+            return samples::one_line(sentence);
+        }
         let text = samples::for_family(typed, scripts, "", pick);
         if !typed.is_empty() || (pick.rtl && samples::reads_rtl(text)) {
             return samples::one_line(text);
         }
-        let language = self.catalogue.as_ref().ok().zip(self.query.language).and_then(|(c, l)| c.index.languages().get(l));
-        let sentence = language.and_then(|l| index_samples::for_language(&l.id)).or(own);
-        sentence.unwrap_or_else(|| index_samples::for_scripts(codes)).to_owned()
+        language.or(own).unwrap_or_else(|| index_samples::for_scripts(codes)).to_owned()
     }
 
     /// How a sample of `text` is drawn, in a font that has the characters `covers`.
@@ -1146,7 +1167,7 @@ impl<'a> FontsPanelView<'a> {
                 panel.filters(ui, &texts);
                 // A line down the body sets the filters apart from the list, as in the library.
                 Divider::vertical().show(ui);
-                panel.main(ui, &texts, &folder, host.as_ref())
+                panel.main(ui, &texts, &folder, host.as_ref(), search)
             });
             shown.inner.flatten()
         });

@@ -119,6 +119,19 @@ impl FontsView {
         self.panel.search_from_host(text);
     }
 
+    /// Clears the filters the panel narrows the online fonts by, as its Clear All does: the choices shared with the
+    /// library in `view` go from both, the library's Source and Status stay.
+    pub fn clear_filters(&mut self, view: &mut LibraryView) {
+        self.panel.follow_view(view);
+        self.panel.clear_filters();
+        view.filters.clone_from(self.panel.filters_set());
+    }
+
+    /// Whether a filter narrows the online fonts, which the panel's Clear All takes out.
+    pub fn narrowed(&self) -> bool {
+        self.panel.narrowed()
+    }
+
     /// Fills `ui` with the panel, which shows its samples and filters its families as the library's
     /// `view` says. The filters the user changes in it are the library's too.
     pub fn show(&mut self, ui: &mut Ui, view: &mut LibraryView) {

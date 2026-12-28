@@ -936,6 +936,100 @@ fn a_system_font_is_not_marked_by_what_the_font_of_its_name_online_lacks() {
     assert_eq!(rig.panel.borrow().results(), ["Hack", "Ubuntu"]);
 }
 
+/// The panel over `index` with previews from `service` and the system's fonts folder under the returned root, which
+/// holds no font yet.
+fn system_rig(name: &str, service: &Arc<FakeService>, index: Index) -> (Rig, PathBuf) {
+    let root = root(name);
+    let system = root.join("usr/share/fonts");
+    std::fs::create_dir_all(&system).unwrap();
+    std::fs::create_dir_all(root.join("store")).unwrap();
+    let store = Arc::new(FakeStore::new(root.join("store"), HashMap::new()));
+    let previews = Previews::new(store.clone()).with_fetcher(service.clone()).with_cache(None);
+    let panel = FontsPanel::new(Options::new(catalog(&root), store.clone(), Ok(index))).with_previews(previews);
+    (show(panel, store, host_with(Arc::new(MemorySections::default()), Arc::new(InlineJobs))), system)
+}
+
+/// A font installed or removed leaves what the previews showed of the other families as it was: the families already
+/// found to lack a character stay out of the list.
+#[test]
+fn a_font_installed_later_does_not_bring_back_the_families_found_to_lack_a_character() {
+    let service = Arc::new(FakeService::default());
+    // The previews of families 20 and up are refused, so they can't be checked and stay; the ones before them lack the B.
+    *service.refused.lock().unwrap() = (20..=60).collect();
+    let (mut rig, system) = system_rig("install-keeps-lacking", &service, latin_index());
+    rig.set_previews(true);
+    rig.view(|view| view.filters.every_char = true);
+    rig.sample("AB");
+    assert_eq!(rig.panel.borrow().results().len(), 41, "the 19 that lack the B left");
+
+    // The next pass after another font appears still leaves them out.
+    std::fs::write(system.join("Ubuntu-Light.ttf"), epaint_default_fonts::UBUNTU_LIGHT).unwrap();
+    rig.panel.borrow().catalog.rescan();
+    rig.fx.frame(Vec::new());
+    assert_eq!(rig.panel.borrow().results().len(), 41, "they don't come back until they are looked at again");
+    rig.load();
+    assert_eq!(rig.panel.borrow().results().len(), 41);
+}
+
+/// With right-to-left samples and no text typed, the language filtered by gives its own sentence where it reads right to
+/// left, not the one of its script.
+#[test]
+fn a_right_to_left_language_shows_its_own_sentence_in_place_of_its_scripts() {
+    let file = format!(
+        r#"{{"path":"ofl/naskh/Naskh-Regular.ttf","size":1000,"sha256":"{}","style":"normal","weight":400,"axes":[],"postscript":[]}}"#,
+        "0a".repeat(32)
+    );
+    let family = format!(r#"{{"family":"Naskh","categories":["SANS_SERIF"],"languages":[0],"scripts":["Arab"],"license":"OFL","files":[{file}]}}"#);
+    let json = format!(
+        r#"{{"schema":1,"version":"1.2","source":"google/fonts","commit":"45e3d5269e4a17d823f6d84470bc084dc5ae46f6","base_url":"https://cdn.jsdelivr.net/gh/google/fonts@45e3d5269e4a17d823f6d84470bc084dc5ae46f6/",
+        "languages":[{{"id":"ur_Arab","name":"Urdu","script":"Arab","population":1}}],
+        "scripts":[{{"id":"Arab","name":"Arabic"}}],
+        "families":[{family}]}}"#
+    );
+    let service = Arc::new(FakeService::default());
+    let mut rig = service_rig("rtl-language-sample", &service, Index::from_json(json.as_bytes()).unwrap());
+    rig.view(|view| view.rtl = true);
+    let shown = |rig: &Rig| {
+        let panel = rig.panel.borrow();
+        let index = panel.index().unwrap();
+        panel.family_sample(&index, &index.families()[0])
+    };
+    assert_eq!(Some(shown(&rig).as_str()), samples::for_script("Arab"), "no language: the script's sentence");
+    rig.panel.borrow_mut().query.language = Some(0);
+    let urdu = samples::for_language("ur_Arab").unwrap();
+    assert_eq!(shown(&rig), urdu);
+    assert_ne!(Some(urdu), samples::for_script("Arab"), "the language has a sentence of its own");
+    rig.view(|view| view.sample = "AB".to_owned());
+    assert_eq!(Some(shown(&rig).as_str()), samples::for_script("Arab"), "typed text keeps its present path: the language isn't read");
+}
+
+/// A family installed only on the system draws from the system's font, so its sheet asks the preview service for no
+/// subset of the index's files.
+#[test]
+fn the_details_of_a_family_installed_only_on_the_system_ask_for_no_previews() {
+    let file = |n: &str| {
+        format!(
+            r#"{{"path":"ofl/ubuntu/Ubuntu-{n}.ttf","size":1000,"sha256":"{}","style":"normal","weight":400,"axes":[],"postscript":[]}}"#,
+            n.repeat(32)
+        )
+    };
+    let family = format!(
+        r#"{{"family":"Ubuntu","categories":["SANS_SERIF"],"languages":[0],"scripts":["Latn"],"license":"OFL","files":[{},{}]}}"#,
+        file("0a"),
+        file("0b")
+    );
+    let service = Arc::new(FakeService::default());
+    let (mut rig, system) = system_rig("system-only-details", &service, service_index(&family));
+    std::fs::write(system.join("Ubuntu-Light.ttf"), epaint_default_fonts::UBUNTU_LIGHT).unwrap();
+    rig.panel.borrow().catalog.rescan();
+    rig.set_previews(true);
+    rig.sample("AB");
+    service.urls();
+    rig.open("Ubuntu");
+    rig.load();
+    assert_eq!(service.urls(), Vec::<String>::new(), "nothing of the sheet is drawn from the service");
+}
+
 /// The library's filters narrow the catalogue by what the index says of its families, counted as the library counts.
 #[test]
 fn the_library_s_filters_narrow_the_catalogue() {

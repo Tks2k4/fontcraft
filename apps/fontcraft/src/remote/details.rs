@@ -205,11 +205,15 @@ fn file_name(face: &FaceInfo) -> Option<String> {
     face.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned())
 }
 
+/// The index file a face's file is named as.
+fn file_called<'a>(family: &'a Family, face: &FaceInfo) -> Option<&'a FontFile> {
+    file_name(face).and_then(|n| family.files.iter().find(|f| f.file_name() == n))
+}
+
 /// The index file named as a face is, by its file or PostScript name.
 fn file_named<'a>(family: &'a Family, face: &FaceInfo) -> Option<&'a FontFile> {
-    let by_name = file_name(face).and_then(|n| family.files.iter().find(|f| f.file_name() == n));
     let by_postscript = || face.postscript_name.as_ref().and_then(|ps| family.files.iter().find(|f| f.postscript.contains(ps)));
-    by_name.or_else(by_postscript)
+    file_called(family, face).or_else(by_postscript)
 }
 
 /// The index file a face comes from: by name, else by weight and slant.
@@ -577,8 +581,9 @@ impl Sheet {
             }
         }
         let axes = styles.axes(&subset_files);
-        if panel.judges(&sample) && panel.subsets.serves(&family) {
-            // An installed style's subset shows what it lacks of the typed text.
+        if !on_system && panel.judges(&sample) && panel.subsets.serves(&family) {
+            // An installed style's subset shows what it lacks of the typed text. A family installed only on the system
+            // shows no coverage from the index's files, so nothing of it is asked for.
             subset_files = (0..family.files.len()).collect();
         }
         let look = panel.look_of(&sample, None);
@@ -982,7 +987,9 @@ impl FamilyStyles<'_> {
         // A face that didn't come from the index can have other characters than the index's file of its name.
         let file = match owner {
             Owner::Preview => file_of(self.family, face),
-            Owner::Installed if face.source == Source::Store => file_named(self.family, face),
+            // Only the index's file of its own name says what an installed face has; one of its PostScript name may be
+            // another file.
+            Owner::Installed if face.source == Source::Store => file_called(self.family, face),
             Owner::Installed => None,
         };
         let covers = file.and_then(|file| self.covers(file));

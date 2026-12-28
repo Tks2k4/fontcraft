@@ -8671,6 +8671,28 @@ fn the_online_fonts_and_the_library_share_the_sample_text_and_the_filters() {
     fx.click(&clear).settle();
     assert!(!shared.borrow().as_ref().expect("open").view.filtered(), "the filters are cleared for both");
     assert!(on_screen(&fx, "Ubuntu"), "every online font is listed again: {:?}", seen(&fx));
+
+    // The Clear Filters command does what the panel's own link does: it is on while the online fonts are narrowed,
+    // takes out their filters, and leaves the library's own Source alone.
+    let words = LibraryWords::default();
+    let mut commands = Commands::default();
+    let on = |commands: &mut Commands| {
+        commands.update(shared.borrow().as_ref().expect("open"), &words);
+        commands.states().get(&LibraryCommand::ClearFilters.into()).is_some_and(CommandState::is_enabled)
+    };
+    assert!(!on(&mut commands), "nothing narrows the online fonts");
+    let mono = fx.by_label("Monospaced").unwrap_or_else(|| panic!("the filter column has the library's sections: {:?}", seen(&fx)));
+    fx.click(&mono).settle();
+    shared.borrow_mut().as_mut().expect("open").view.filters.sources = vec![crate::prefs::SOURCE_SYSTEM.to_owned()];
+    fx.settle();
+    assert!(!on_screen(&fx, "Ubuntu"), "the online fonts are filtered: {:?}", seen(&fx));
+    assert!(on(&mut commands), "the command is on while a filter narrows the online fonts");
+    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::ClearFilters, FireSource::Menu);
+    fx.settle();
+    assert!(on_screen(&fx, "Ubuntu"), "every online font is listed again: {:?}", seen(&fx));
+    let kept = shared.borrow().as_ref().expect("open").view.filters.clone();
+    assert!(kept.properties.is_empty() && kept.sources == [crate::prefs::SOURCE_SYSTEM], "the library's Source stays: {kept:?}");
+    assert!(!on(&mut commands), "nothing is left to clear among the online fonts");
 }
 
 #[test]

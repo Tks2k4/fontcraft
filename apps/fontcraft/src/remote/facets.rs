@@ -41,6 +41,11 @@ impl FamilyFacts {
         }
     }
 
+    /// Whether the family is for one of the scripts in `bits`, the library's bits of [`script_codes`].
+    pub(crate) fn has_script_in(&self, bits: u128) -> bool {
+        self.scripts & bits != 0
+    }
+
     fn step(&self, measure: Measure) -> Option<u8> {
         self.look.as_ref().and_then(|look| measure.step(look))
     }

@@ -315,6 +315,8 @@ struct StatesKey {
     preview_default: bool,
     /// The script, category or standing filter is on.
     filtered: bool,
+    /// The online fonts are shown, and a filter narrows them.
+    online_filtered: bool,
     /// The filter column shows, beside or over the families.
     filter_column: bool,
     /// The sidebar or the filter column shows over the families; Escape closes it first.
@@ -435,6 +437,7 @@ impl Commands {
             steps: library.family_steps(),
             preview_default: library.view.size == SAMPLE_SIZE && library.view.sample.is_empty(),
             filtered: library.view.filtered(),
+            online_filtered: matches!(library.place, Place::Catalogue { .. }) && library.online_filtered,
             filter_column: library.filters_visible(),
             region_over: library.region_over_shown(),
             layout: library.view.layout,
@@ -511,7 +514,7 @@ impl Commands {
             }
             states.set(LibraryCommand::CloseRegionOver, CommandState::new().enabled(key.region_over));
             states.set(LibraryCommand::ResetPreview, CommandState::new().enabled(!key.preview_default));
-            states.set(LibraryCommand::ClearFilters, CommandState::new().enabled(key.in_library && key.filtered));
+            states.set(LibraryCommand::ClearFilters, CommandState::new().enabled((key.in_library && key.filtered) || key.online_filtered));
             states.set(LibraryCommand::ShowList, CommandState::new().enabled(key.in_library).checked(key.layout == Layout::List));
             states.set(LibraryCommand::ShowTiles, CommandState::new().enabled(key.in_library).checked(key.layout == Layout::Tiles));
             states.set(LibraryCommand::ZoomIn, CommandState::new().enabled(key.zoom.0));
@@ -732,10 +735,15 @@ impl Library {
                 self.view.sample.clear();
                 self.save_view();
             }
-            LibraryCommand::ClearFilters => {
-                self.clear_filters();
-                self.save_view();
-            }
+            LibraryCommand::ClearFilters => match self.place {
+                // The online fonts clear what their own panel's Clear All does: it also holds the filters of the online
+                // fonts alone, and leaves the library's Source and Status be.
+                Place::Catalogue { .. } => self.clear_online = true,
+                _ => {
+                    self.clear_filters();
+                    self.save_view();
+                }
+            },
             LibraryCommand::ShowList | LibraryCommand::ShowTiles => {
                 self.view.layout = if command == LibraryCommand::ShowList { Layout::List } else { Layout::Tiles };
                 self.save_view();
