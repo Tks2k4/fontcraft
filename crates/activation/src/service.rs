@@ -6,7 +6,6 @@
 //! The user activates faces; the system registers whole files. A file stays registered while any
 //! face in it is wanted, and its other faces show as [`FaceState::Implied`].
 
-use std::cmp;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -2249,19 +2248,17 @@ fn named(entry: &FileEntry) -> Vec<(FaceId, &str)> {
 /// The faces `old` of a file's content that its new content, with the faces `new`, still holds, as
 /// their old and new ids. A face that is still there goes with itself. Any other goes only with one
 /// that has its PostScript name, wherever that is in the file: a list can have faces the other lacks.
-/// Few files have a name more than once; its faces go together like this:
+/// Few files have a name more than once. Its faces that aren't still there go together like this:
 ///
-/// - With as many new faces as old ones, those that aren't still there go together in their order.
-/// - With more new ones, they go with the one at their place, then in order.
-/// - With fewer, not every old face has one of its own: those at the same place come first, then the
-///   order. One can go with a face that is still there, which then stands for both.
+/// - With as many new faces of the name as old ones, in their order.
+/// - Otherwise with the one at their place, then in order.
+/// - An old one left over goes with the face at its place, which then stands for more than one.
 ///
 /// Faces without a PostScript name go in their order only when both lists have as many of them:
 /// nothing tells which one was added or removed.
 fn pairs<'a>(old: &[(FaceId, &'a str)], new: &[(FaceId, &'a str)]) -> Vec<(FaceId, FaceId)> {
-    let id: Key = |face| face.1.0;
-    let place: Key = |face| face.0 as u128;
-    let order: Key = |_| 0;
+    let ids = |faces: &[(FaceId, &str)]| faces.iter().map(|(face, _)| *face).collect::<HashSet<FaceId>>();
+    let (before, now) = (ids(old), ids(new));
     let mut by_name: HashMap<&str, (Vec<Placed>, Vec<Placed>)> = HashMap::new();
     for (at, &(face, name)) in old.iter().enumerate() {
         by_name.entry(name).or_default().0.push((at, face));
@@ -2271,46 +2268,39 @@ fn pairs<'a>(old: &[(FaceId, &'a str)], new: &[(FaceId, &'a str)]) -> Vec<(FaceI
     }
     let mut found: Vec<(Placed, FaceId)> = Vec::new();
     for (name, (mut old, mut new)) in by_name {
-        let steps: Vec<Key> = match new.len().cmp(&old.len()) {
-            cmp::Ordering::Equal => vec![id, order],
-            _ if name.is_empty() => vec![id],
-            cmp::Ordering::Greater => vec![id, place, order],
-            cmp::Ordering::Less => vec![place, id, order],
-        };
-        for step in steps {
-            pair_by(step, &mut old, &mut new, &mut found);
+        let as_many = old.len() == new.len();
+        let places: HashMap<usize, FaceId> = new.iter().copied().collect();
+        found.extend(old.iter().filter(|(_, face)| now.contains(face)).map(|&(at, face)| ((at, face), face)));
+        old.retain(|(_, face)| !now.contains(face));
+        new.retain(|(_, face)| !before.contains(face));
+        if !as_many {
+            if name.is_empty() {
+                continue;
+            }
+            let mut left: HashMap<usize, FaceId> = new.drain(..).collect();
+            old.retain(|&(at, face)| match left.remove(&at) {
+                Some(to) => {
+                    found.push(((at, face), to));
+                    false
+                }
+                None => true,
+            });
+            new.extend(left);
+            new.sort_unstable();
+        }
+        let mut new = new.into_iter();
+        for (at, face) in old {
+            if let Some(to) = new.next().map(|(_, to)| to).or_else(|| places.get(&at).copied()) {
+                found.push(((at, face), to));
+            }
         }
     }
-    let still: HashSet<FaceId> = new.iter().map(|(face, _)| *face).collect();
-    found.retain(|((_, face), _)| !still.contains(face));
-    found.extend(old.iter().enumerate().filter(|(_, (face, _))| still.contains(face)).map(|(at, &(face, _))| ((at, face), face)));
     found.sort_unstable();
     found.into_iter().map(|((_, old), new)| (old, new)).collect()
 }
 
 /// A face with its place in its file.
 type Placed = (usize, FaceId);
-
-/// What two faces that go together have in common.
-type Key = fn(&Placed) -> u128;
-
-/// Moves the faces of `old` and `new` with an equal `key` to `found` as pairs, those with the same
-/// key in their order.
-fn pair_by(key: Key, old: &mut Vec<Placed>, new: &mut Vec<Placed>, found: &mut Vec<(Placed, FaceId)>) {
-    let mut left: HashMap<u128, VecDeque<Placed>> = HashMap::new();
-    for face in new.drain(..) {
-        left.entry(key(&face)).or_default().push_back(face);
-    }
-    old.retain(|face| match left.get_mut(&key(face)).and_then(VecDeque::pop_front) {
-        Some((_, to)) => {
-            found.push((*face, to));
-            false
-        }
-        None => true,
-    });
-    new.extend(left.into_values().flatten());
-    new.sort_unstable();
-}
 
 /// The integrity of a candidate's file: the library's result for it as read, else the ledger's
 /// for its sha256, else checked now and added to `checked`.
@@ -2430,14 +2420,16 @@ mod tests {
     fn a_face_that_is_still_in_the_file_goes_with_itself() {
         type Faces = &'static [(u128, &'static str)];
         type Case = (Faces, Faces, &'static [(u128, u128)]);
-        let cases: [Case; 6] = [
+        let cases: [Case; 8] = [
             (&[(1, "A"), (2, "A")], &[(3, "A"), (1, "A"), (2, "A")], &[(1, 1), (2, 2)]),
             (&[(1, "A"), (2, "A")], &[(2, "A"), (1, "A")], &[(1, 1), (2, 2)]),
             (&[(1, ""), (2, "")], &[(3, ""), (1, ""), (2, "")], &[(1, 1), (2, 2)]),
             // With fewer faces, one that is still there can stand for one at its place too.
             (&[(1, "A"), (2, "A")], &[(3, "B"), (1, "A")], &[(1, 1), (2, 1)]),
             (&[(1, "A"), (2, "A"), (3, "A")], &[(2, "A"), (3, "A")], &[(1, 2), (2, 2), (3, 3)]),
-            (&[(1, "X"), (2, "A"), (3, "A"), (4, "A")], &[(2, "A"), (3, "A")], &[(2, 2), (3, 3), (4, 2)]),
+            (&[(1, "X"), (2, "A"), (3, "A"), (4, "A")], &[(2, "A"), (3, "A")], &[(2, 2), (3, 3)]),
+            (&[(1, "A"), (2, "A"), (3, "A")], &[(2, "A"), (4, "A")], &[(1, 4), (2, 2)]),
+            (&[(1, "A"), (2, "A"), (3, "A")], &[(4, "A"), (1, "A")], &[(1, 1), (2, 4)]),
         ];
         for (old, new, expected) in cases {
             let faces = |faces: Faces| faces.iter().map(|&(id, name)| (FaceId(id), name)).collect::<Vec<_>>();
@@ -2446,27 +2438,40 @@ mod tests {
         }
     }
 
-    /// Over new content with up to three of six faces, in any order: an old face it still has goes with
-    /// itself and no other.
+    /// Over new content with up to four of six faces, in any order: an old face it still has goes with
+    /// itself and no other, a named one with a face of its name at its place is never lost, and a new
+    /// one is left over only when its name has more faces than before.
     #[test]
-    fn a_face_that_is_still_in_the_file_goes_with_no_other() {
+    fn faces_go_together_when_the_new_content_has_some_of_the_old_ones() {
         let mut contents: Vec<Vec<u128>> = vec![Vec::new()];
         let mut from = 0;
-        for _ in 0..3 {
-            let to = contents.len();
-            for list in contents[from..to].to_vec() {
-                contents.extend((0..6).filter(|id| !list.contains(id)).map(|id| list.iter().copied().chain([id]).collect()));
-            }
-            from = to;
+        for _ in 0..4 {
+            let longer: Vec<Vec<u128>> = contents[from..]
+                .iter()
+                .flat_map(|list| (0..6).filter(move |id| !list.contains(id)).map(move |id| list.iter().copied().chain([id]).collect()))
+                .collect();
+            from = contents.len();
+            contents.extend(longer);
         }
         // Bit by bit, whether each face is called A or has no name.
         for names in 0..1 << 6 {
-            let list = |ids: &[u128]| ids.iter().map(|&id| (FaceId(id), if (names >> id) & 1 == 1 { "A" } else { "" })).collect::<Vec<_>>();
+            let named = |id: u128| (names >> id) & 1 == 1;
+            let list = |ids: &[u128]| ids.iter().map(|&id| (FaceId(id), if named(id) { "A" } else { "" })).collect::<Vec<_>>();
+            let old = [0, 1, 2, 3];
             for new in &contents {
-                let found = pairs(&list(&[0, 1, 2, 3]), &list(new));
-                for face in (0..4).filter(|face| new.contains(face)).map(FaceId) {
-                    let to: Vec<FaceId> = found.iter().filter(|(old, _)| *old == face).map(|(_, new)| *new).collect();
-                    assert_eq!(to, [face], "{new:?}, names {names:b}");
+                let found = pairs(&list(&old), &list(new));
+                for (at, &face) in old.iter().enumerate() {
+                    let to: Vec<u128> = found.iter().filter(|(old, _)| old.0 == face).map(|(_, new)| new.0).collect();
+                    if new.contains(&face) {
+                        assert_eq!(to, [face], "{new:?}, names {names:b}");
+                    } else if named(face) && new.get(at).is_some_and(|&id| named(id)) {
+                        assert_eq!(to.len(), 1, "{new:?}, names {names:b}");
+                    }
+                }
+                let count = |ids: &[u128]| ids.iter().filter(|&&id| named(id)).count();
+                if count(new) <= count(&old) {
+                    let left = new.iter().find(|&&id| named(id) && !found.iter().any(|(_, to)| to.0 == id));
+                    assert_eq!(left, None, "{new:?}, names {names:b}");
                 }
             }
         }
