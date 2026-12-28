@@ -230,10 +230,11 @@ fn a_font_named_after_its_file_asks_before_it_takes_a_name_of_an_installed_font(
     // The installed font, the web font's file name and style, then the question: the name it is
     // about, and how many installed files and which kind of font.
     type Case<'a> = (Os, &'a Path, &'a str, &'a str, Option<(&'a str, usize, Option<&'a str>)>);
-    let cases: [Case<'_>; 20] = [
+    let cases: [Case<'_>; 23] = [
         (Os::Unix, &ubuntu, "UBUNTU", "Regular", Some(("UBUNTU", 1, None))),
         (Os::Unix, &ubuntu, "ubuntulight", "Regular", Some(("ubuntulight", 1, None))),
-        (Os::MacOs, &ubuntu, "ubuntulight", "Regular", None),
+        (Os::MacOs, &ubuntu, "ubuntulight", "Regular", Some(("ubuntulight", 1, None))),
+        (Os::Unix, &ubuntu, "ubuntu_light", "Regular", Some(("ubuntu_light", 1, None))),
         (Os::Windows, &ubuntu, "ubuntu light", "Regular", Some(("ubuntu light", 1, None))),
         (Os::Unix, &ubuntu, "Ubuntu Two", "Regular", None),
         (Os::Windows, &ubuntu, "Hack", "Regular", None),
@@ -244,6 +245,7 @@ fn a_font_named_after_its_file_asks_before_it_takes_a_name_of_an_installed_font(
         (Os::Windows, &hack, "Hack Regular", "Regular", Some(("Hack Regular", 1, None))),
         (Os::MacOs, &hack, "hack-regular", "Regular", Some(("hack-regular", 1, None))),
         (Os::Unix, &hack, "hack-regular", "Regular", Some(("hack-regular", 1, None))),
+        (Os::Windows, &hack, "hack_regular", "Regular", Some(("hack_regular", 1, None))),
         (Os::MacOs, &hack, "Hack-Bold", "Regular", None),
         // The names of a variable font's instance.
         (Os::MacOs, &slider, "Slider Test Bold", "Regular", Some(("Slider Test Bold", 1, None))),
@@ -254,6 +256,7 @@ fn a_font_named_after_its_file_asks_before_it_takes_a_name_of_an_installed_font(
         (Os::MacOs, &accented, "hack", "Regular", None),
         (Os::Unix, &ubuntu, "Sans-Serif", "Regular", Some(("Sans-Serif", 0, Some("sans-serif")))),
         (Os::Unix, &ubuntu, "Sans-Serif", "Light", Some(("Sans-Serif", 0, Some("sans-serif")))),
+        (Os::Unix, &ubuntu, "sans serif", "Regular", None),
         (Os::MacOs, &ubuntu, "sans-serif", "Regular", None),
     ];
     for (os, installed, family, style, expected) in cases {

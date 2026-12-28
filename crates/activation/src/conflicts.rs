@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use craft::font_catalog::{Catalog, FontEnv, Os, Source};
-use craft_font_library::{FaceFlags, FaceId, FileEntry, ScannedFace, Stamp, full_name, read_file};
+use craft_font_library::{FaceFlags, FaceId, FamilyKey, FileEntry, ScannedFace, Stamp, full_name, read_file};
 use serde_json::Map;
 use skrifa::raw::TableProvider;
 use unicode_normalization::UnicodeNormalization as _;
@@ -190,7 +190,7 @@ impl InstalledIndex {
             let full = info.full_name.unwrap_or_else(|| full_name(&info.family, &info.style));
             let names = [Some(info.family), info.legacy_family, Some(full), info.postscript_name.clone()];
             for name in names.into_iter().flatten().chain(localized) {
-                let key = self.name_key(&name);
+                let key = InstalledIndex::name_key(&name);
                 self.called.entry(key).or_default().entry(path.clone()).or_insert(info.index);
             }
             let Some(name) = info.postscript_name else { continue };
@@ -214,12 +214,19 @@ impl InstalledIndex {
             .collect()
     }
 
-    /// `name` as names are compared: ignoring case and how accents are encoded (macOS can decompose
-    /// them in file names), and with fontconfig (Linux) spaces too.
-    fn name_key(&self, name: &str) -> String {
-        let name = name.to_lowercase();
-        let name = if self.places.os == Os::Unix { name.replace(' ', "") } else { name };
-        name.nfc().collect()
+    /// `name` as names are compared: by its letters and digits, as the suite's apps look fonts up, so
+    /// `arial-bold` is Arial Bold. Ignores case and how accents are encoded (macOS can decompose them
+    /// in file names). A name of symbols only is compared as it is.
+    fn name_key(name: &str) -> String {
+        let name: String = name.to_lowercase().nfc().collect();
+        let key = FamilyKey::of(&name);
+        if key.0.is_empty() { name } else { key.0.to_string() }
+    }
+
+    /// The generic family that `name` is taken for: fontconfig (Linux) ignores case and spaces.
+    fn generic(&self, name: &str) -> Option<&'static str> {
+        let name = name.to_lowercase().replace(' ', "");
+        GENERIC.into_iter().find(|generic| self.places.os == Os::Unix && *generic == name)
     }
 
     /// The names the plain copy of `face` gets from its file's name: its family, and for a font's own
@@ -451,20 +458,19 @@ pub fn classify<'a>(
             }
             let mut generic = None;
             for name in InstalledIndex::names_from_file(face) {
-                let key = installed.name_key(&name);
-                if !looked_up.insert(key.clone()) {
+                let key = InstalledIndex::name_key(&name);
+                if looked_up.contains(&key) {
                     continue;
                 }
                 let other = installed.first_called(&key, &ours);
-                let is_generic = installed.places.os == Os::Unix && GENERIC.contains(&key.as_str());
-                if other.is_some() || is_generic {
+                looked_up.insert(key);
+                let kind = installed.generic(&name);
+                if other.is_some() || kind.is_some() {
                     asked.insert(family);
                     called.get_or_insert(name);
                 }
                 others.extend(other.filter(|other| !others.iter().any(|o| o.path == other.path)));
-                if is_generic {
-                    generic = Some(key);
-                }
+                generic = generic.or(kind.map(str::to_owned));
             }
             if !others.is_empty() || generic.is_some() {
                 let remembered = others.iter().all(|o| remembered(ledger, face.id, o))

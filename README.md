@@ -135,11 +135,11 @@ in Settings (the Settings button on the rail at the window's edge, or Cmd or Ctr
 
 Damaged fonts are never activated. A web font (WOFF, WOFF2) that has no family name inside is
 activated under its file name; its file is not changed. The app asks first when that name is one of
-an installed font, or on Linux one that programs use for a default font, such as `serif`. It also
-asks when a font has the PostScript name of a different installed font. The font is activated only if
-you choose "Activate anyway". When its own PostScript name is that of a different font that comes with
-the system, the app never activates it. A folder that is not connected keeps its active fonts waiting,
-and the library says so.
+an installed font (`arial-bold` counts as Arial Bold), or on Linux one that programs use for a default
+font, such as `serif`. It also asks when a font has the PostScript name of a different installed font.
+The font is activated only if you choose "Activate anyway". When its own PostScript name is that of a
+different font that comes with the system, the app never activates it. A folder that is not connected
+keeps its active fonts waiting, and the library says so.
 
 To deactivate everything without opening the app, for example in an uninstaller, run
 `fontcraft --deactivate-all`.
