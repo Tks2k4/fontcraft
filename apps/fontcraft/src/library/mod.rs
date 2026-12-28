@@ -16,7 +16,7 @@ pub mod faces;
 mod facts_cache;
 mod feature_about;
 pub mod features_ui;
-mod filters;
+pub(crate) mod filters;
 #[cfg(test)]
 pub(crate) mod flow_tests;
 pub mod folders;
@@ -232,6 +232,10 @@ pub struct Library {
     pub(crate) announced: Option<Filters>,
     /// The families that can't show the sample text are listed, dimmed.
     pub(crate) show_unfit: bool,
+    /// A filter narrows the online fonts, as the panel showing them last said: the Clear Filters command is on.
+    pub(crate) online_filtered: bool,
+    /// Clear Filters ran among the online fonts, and the panel clears its filters in its next pass.
+    pub(crate) clear_online: bool,
     /// The Language choice the sample text and reading direction last followed; `None` before the
     /// first frame, so the saved sample text stays as it was.
     language: Option<String>,
@@ -396,6 +400,8 @@ impl Library {
             hidden: 0,
             announced: None,
             show_unfit: false,
+            online_filtered: false,
+            clear_online: false,
             language: None,
             families: None,
             marks_cache: marks_ui::MarksCache::default(),
@@ -546,11 +552,6 @@ impl Library {
     /// ([`details::State`]).
     pub(crate) fn details_family(&self) -> Option<FamilyKey> {
         self.shown_lead().filter(|key| self.details.open_on(&self.place, key))
-    }
-
-    /// Whether the place shown draws samples, so the sample text and size apply to it.
-    pub fn shows_samples(&self) -> bool {
-        matches!(self.place, Place::Library(_) | Place::Compare)
     }
 
     /// Reads what the service published since the last frame and moves the user's marks of

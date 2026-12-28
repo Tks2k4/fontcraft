@@ -8782,12 +8782,14 @@ fn online_window(library: &Shared, store: &TempFolder) -> Fixture {
     use craft::font_manager::store::FakeStore;
     let fonts: Rc<RefCell<Option<FontsView>>> = Rc::default();
     library.borrow_mut().as_mut().expect("open").place = Place::Catalogue { source: None };
+    let prefs = settings();
     let mut fx = Fixture::new({
         let (library, fonts) = (Rc::clone(library), Rc::clone(&fonts));
         move |ui| {
             if let (Some(library), Some(fonts)) = (library.borrow_mut().as_mut(), fonts.borrow_mut().as_mut()) {
+                library.sync(true);
                 super::topbar::show(ui, library);
-                view::show(ui, library, fonts);
+                super::toolbar::over_bottom_bar(ui, &prefs, library, |library| library, |ui, library| view::show(ui, library, fonts));
             }
         }
     });
@@ -8796,7 +8798,7 @@ fn online_window(library: &Shared, store: &TempFolder) -> Fixture {
     let catalog = Arc::new(Catalog::new(env).with_font_service(false));
     catalog.rescan();
     let installer = FakeStore::new(store.0.join("store"), std::collections::HashMap::new()).with_index(crate::remote::tests::index());
-    *fonts.borrow_mut() = Some(FontsView::over(fx.ctx(), "en", catalog, Arc::new(installer)));
+    *fonts.borrow_mut() = Some(FontsView::over(fx.ctx(), catalog, Arc::new(installer)));
     fx.settle();
     fx
 }
@@ -8807,11 +8809,11 @@ fn find_pressed_among_the_online_fonts_goes_to_the_search_field_and_clear_search
     let (_window, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
     let mut fx = online_window(&shared, &store);
     let search = || shared.borrow().as_ref().expect("open").search.clone();
-    // The page opens on the sans serif fonts: Hack, a monospaced one, waits behind the filter.
-    assert!(on_screen(&fx, "Ubuntu") && !on_screen(&fx, "Hack"), "the online sans serif fonts are listed: {:?}", seen(&fx));
+    // Like the library, the page opens on every font.
+    assert!(on_screen(&fx, "Ubuntu") && on_screen(&fx, "Hack"), "every online font is listed: {:?}", seen(&fx));
 
-    // The keyboard is in the page itself, in its sample field.
-    let inside = fx.by_label("Sample text").unwrap_or_else(|| panic!("the page has its sample field: {:?}", seen(&fx)));
+    // The keyboard is in another field, the sample text's.
+    let inside = fx.by_label("Sample text").unwrap_or_else(|| panic!("the window has its sample field: {:?}", seen(&fx)));
     fx.click(&inside).settle();
     fx.key(Key::F, Modifiers::COMMAND).settle();
     run_fired(&mut fx, &shared);
@@ -8835,6 +8837,75 @@ fn find_pressed_among_the_online_fonts_goes_to_the_search_field_and_clear_search
     run_fired(&mut fx, &shared);
     fx.type_text("ubuntu").settle();
     assert_eq!(search(), "ubuntu", "Find works from a card");
+}
+
+/// The online fonts and the library are one place to work in: the sample text, whether typed or picked from the Samples
+/// menu, and the filters of the one are the other's.
+#[test]
+fn the_online_fonts_and_the_library_share_the_sample_text_and_the_filters() {
+    let (fonts, ledger, store) = (temp_folder("online-shared"), temp_folder("online-shared-ledger"), temp_folder("online-shared-store"));
+    let (mut window, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    let system = store.0.join("system/usr/share/fonts");
+    std::fs::create_dir_all(&system).expect("the system's folder is made");
+    std::fs::write(system.join("Ubuntu-Light.ttf"), epaint_default_fonts::UBUNTU_LIGHT).expect("Ubuntu is installed");
+    let mut fx = online_window(&shared, &store);
+    let sample = || shared.borrow().as_ref().expect("open").view.sample.clone();
+    let place = |place: Place| shared.borrow_mut().as_mut().expect("open").place = place;
+
+    let field = fx.by_label("Sample text").unwrap_or_else(|| panic!("the sample bar shows: {:?}", seen(&fx)));
+    fx.click(&field).settle();
+    fx.type_text("Typed online").settle();
+    assert_eq!(sample(), "Typed online");
+    let drawn = |fx: &Fixture, text: &str| fx.texts().iter().filter(|painted| painted.text == text).count();
+    assert!(drawn(&fx, "Typed online") >= 2, "the field and Ubuntu's card show it: {:?}", seen(&fx));
+    place(Place::Library(View::All));
+    window.settle();
+    assert!(drawn(&window, "Typed online") >= 2, "the library's rows show it too: {:?}", seen(&window));
+
+    // A set of characters picked in the library is the online fonts' sample, as it stands.
+    pick_sample(&mut window, None, LibraryWords::default().numerals_punctuation.as_str());
+    let picked = sample();
+    assert_eq!(picked, super::samples::NUMERALS);
+    place(Place::Catalogue { source: None });
+    fx.settle();
+    assert!(drawn(&fx, &picked) >= 2, "Ubuntu's card shows it: {:?}", seen(&fx));
+    assert_eq!(sample(), picked, "showing the online fonts changes nothing");
+
+    // A filter ticked among the online fonts narrows both, and its chip takes it out of both.
+    let mono = fx.by_label("Monospaced").unwrap_or_else(|| panic!("the filter column has the library's sections: {:?}", seen(&fx)));
+    fx.click(&mono).settle();
+    assert!(on_screen(&fx, "Hack") && !on_screen(&fx, "Ubuntu"), "the online fonts are filtered: {:?}", seen(&fx));
+    place(Place::Library(View::All));
+    window.settle();
+    assert!(on_screen(&window, "Hack") && !on_screen(&window, "Ubuntu"), "so is the library: {:?}", seen(&window));
+    place(Place::Catalogue { source: None });
+    fx.settle();
+    let clear = fx.by_label("Clear Filters").unwrap_or_else(|| panic!("the filters can be cleared: {:?}", seen(&fx)));
+    fx.click(&clear).settle();
+    assert!(!shared.borrow().as_ref().expect("open").view.filtered(), "the filters are cleared for both");
+    assert!(on_screen(&fx, "Ubuntu"), "every online font is listed again: {:?}", seen(&fx));
+
+    // The Clear Filters command does what the panel's own link does: it is on while the online fonts are narrowed,
+    // takes out their filters, and leaves the library's own Source alone.
+    let words = LibraryWords::default();
+    let mut commands = Commands::default();
+    let on = |commands: &mut Commands| {
+        commands.update(shared.borrow().as_ref().expect("open"), &words);
+        commands.states().get(&LibraryCommand::ClearFilters.into()).is_some_and(CommandState::is_enabled)
+    };
+    assert!(!on(&mut commands), "nothing narrows the online fonts");
+    let mono = fx.by_label("Monospaced").unwrap_or_else(|| panic!("the filter column has the library's sections: {:?}", seen(&fx)));
+    fx.click(&mono).settle();
+    shared.borrow_mut().as_mut().expect("open").view.filters.sources = vec![crate::prefs::SOURCE_SYSTEM.to_owned()];
+    fx.settle();
+    assert!(!on_screen(&fx, "Ubuntu"), "the online fonts are filtered: {:?}", seen(&fx));
+    assert!(on(&mut commands), "the command is on while a filter narrows the online fonts");
+    shared.borrow_mut().as_mut().expect("open").run(fx.ctx(), LibraryCommand::ClearFilters, FireSource::Menu);
+    fx.settle();
+    assert!(on_screen(&fx, "Ubuntu"), "every online font is listed again: {:?}", seen(&fx));
+    let kept = shared.borrow().as_ref().expect("open").view.filters.clone();
+    assert!(kept.properties.is_empty() && kept.sources == [crate::prefs::SOURCE_SYSTEM], "the library's Source stays: {kept:?}");
+    assert!(!on(&mut commands), "nothing is left to clear among the online fonts");
 }
 
 #[test]

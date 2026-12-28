@@ -16,7 +16,7 @@ use craft_font_library::{Category, ClassHints, FamilyKey};
 
 use crate::library::Place;
 use crate::library::sources::Collection;
-use crate::prefs::DataPlace;
+use crate::prefs::{DataPlace, LibraryView};
 use crate::remote::{FontsPanel, FontsPanelView, Options, Tab};
 use crate::settings::OnlineStore;
 
@@ -109,8 +109,7 @@ pub struct FontsView {
 }
 
 impl FontsView {
-    /// The panel over the process's font catalog and the user's font store, with the catalogue
-    /// filtered to the interface language `language`. Font downloads are allowed until the user
+    /// The panel over the process's font catalog and the user's font store. Font downloads are allowed until the user
     /// turns them off in the store's shared setting; previews and installs use the preview service
     /// craft-font-store finds configured (its environment variable or the user's setting), else the
     /// suite's mirror.
@@ -119,7 +118,7 @@ impl FontsView {
     /// once (see [`default_network`]) and does not copy the families installed for other
     /// programs on its own at start: it may be on another computer, where the files of the
     /// store's record are not.
-    pub fn new(ctx: &Context, language: &str, place: &DataPlace) -> Self {
+    pub fn new(ctx: &Context, place: &DataPlace) -> Self {
         let catalog = catalog(place);
         catalog.scan_in_background();
         let process = FontEnv::from_process();
@@ -131,15 +130,15 @@ impl FontsView {
                 Arc::new(NoStore)
             }
         };
-        let mut view = FontsView::over(ctx, language, catalog, installer);
+        let mut view = FontsView::over(ctx, catalog, installer);
         view.panel.share_at_start(place.portable().is_none());
         view.own_store = has_own_store(place, &process);
         view
     }
 
     /// The panel over the fonts of `catalog` and the font store `installer`, with the catalogue of
-    /// the store's indexes filtered to the interface language `language`.
-    pub(crate) fn over(ctx: &Context, language: &str, catalog: Arc<Catalog>, installer: Arc<dyn Installer>) -> Self {
+    /// the store's indexes.
+    pub(crate) fn over(ctx: &Context, catalog: Arc<Catalog>, installer: Arc<dyn Installer>) -> Self {
         let index = installer.indexes().map_err(|e| e.to_string());
         let collections: Arc<[Collection]> = index.as_ref().map_or_else(
             |_| Arc::from(Vec::new()),
@@ -147,7 +146,7 @@ impl FontsView {
         );
         let hints = Arc::new(index.as_ref().map_or_else(|_| ClassHints::new(), class_hints));
         let mut panel = FontsPanel::new(Options::new(Arc::clone(&catalog), Arc::clone(&installer), index));
-        panel.use_default_filters(language);
+
         // Downloads are allowed in Settings › Online; the panel still asks where an install needs it.
         panel.show_downloads_switch(false);
         let wake = ctx.clone();
@@ -203,9 +202,28 @@ impl FontsView {
         self.panel.is_busy()
     }
 
-    /// Fills `ui` with the panel.
-    pub fn show(&mut self, ui: &mut Ui) {
+    /// Clears the filters the panel narrows the online fonts by, as its Clear All does: the choices shared with the
+    /// library in `view` go from both, the library's Source and Status stay.
+    pub fn clear_filters(&mut self, view: &mut LibraryView) {
+        self.panel.follow_view(view);
+        self.panel.clear_filters();
+        view.filters.clone_from(self.panel.filters_set());
+    }
+
+    /// Whether a filter narrows the online fonts, which the panel's Clear All takes out.
+    pub fn narrowed(&self) -> bool {
+        self.panel.narrowed()
+    }
+
+    /// Fills `ui` with the panel, which shows its samples and filters its families as the library's
+    /// `view` says. The filters the user changes in it are the library's too.
+    pub fn show(&mut self, ui: &mut Ui, view: &mut LibraryView) {
+        self.panel.follow_view(view);
         FontsPanelView::new(&mut self.panel).show(ui);
+        if self.panel.filters_set() != &view.filters {
+            view.filters.clone_from(self.panel.filters_set());
+            ui.ctx().request_repaint();
+        }
     }
 }
 
@@ -243,7 +261,7 @@ fn class_hints(index: &Index) -> ClassHints {
 
 /// The category of an index family: symbols, maths or emoji when those are all the scripts it
 /// lists, otherwise its first category.
-fn category_of(family: &IndexFamily) -> Option<Category> {
+pub(crate) fn category_of(family: &IndexFamily) -> Option<Category> {
     let has = |code: &str| family.scripts.iter().any(|have| have == code);
     if !family.scripts.is_empty() && family.scripts.iter().all(|code| matches!(code.as_str(), "Zsye" | "Zmth" | "Zsym")) {
         return Some(if has("Zsye") {

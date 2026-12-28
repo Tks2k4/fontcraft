@@ -315,8 +315,8 @@ struct StatesKey {
     save_refused: Option<String>,
     /// The place is a collection, tag or folder with a row in the sidebar, where it is renamed.
     renamable: bool,
-    /// The place shows samples: a library view or the comparison.
-    samples: bool,
+    /// The place lists the library's own families: a library view or the comparison.
+    own_families: bool,
     /// The details pane has a family to show.
     lead: bool,
     sidebar_shown: bool,
@@ -330,6 +330,8 @@ struct StatesKey {
     preview_default: bool,
     /// The script, category or standing filter is on.
     filtered: bool,
+    /// The online fonts are shown, and a filter narrows them.
+    online_filtered: bool,
     /// The filter column shows, beside or over the families.
     filter_column: bool,
     /// The sidebar or the filter column shows over the families; Escape closes it first.
@@ -443,7 +445,7 @@ impl Commands {
             renamable: library.sidebar_shown()
                 && matches!(&library.place, Place::Library(view @ (View::Collection(_) | View::Tag(_) | View::Folder(_)))
                     if super::sidebar::Sections::of(library).shows(view)),
-            samples: library.shows_samples(),
+            own_families: matches!(library.place, Place::Library(_) | Place::Compare),
             lead: library.shown_lead().is_some(),
             sidebar_shown: library.sidebar_shown(),
             details_shown: library.details_family().is_some(),
@@ -452,6 +454,7 @@ impl Commands {
             steps: library.family_steps(),
             preview_default: library.view.size == SAMPLE_SIZE && library.view.sample.is_empty(),
             filtered: library.view.filtered(),
+            online_filtered: matches!(library.place, Place::Catalogue { .. }) && library.online_filtered,
             filter_column: library.filters_visible(),
             region_over: library.region_over_shown(),
             layout: library.view.layout,
@@ -528,12 +531,12 @@ impl Commands {
                 states.set(command, CommandState::new().enabled(key.details_on_screen));
             }
             states.set(LibraryCommand::CloseRegionOver, CommandState::new().enabled(key.region_over));
-            states.set(LibraryCommand::ResetPreview, CommandState::new().enabled(key.samples && !key.preview_default));
-            states.set(LibraryCommand::ClearFilters, CommandState::new().enabled(key.in_library && key.filtered));
+            states.set(LibraryCommand::ResetPreview, CommandState::new().enabled(!key.preview_default));
+            states.set(LibraryCommand::ClearFilters, CommandState::new().enabled((key.in_library && key.filtered) || key.online_filtered));
             states.set(LibraryCommand::ShowList, CommandState::new().enabled(key.in_library).checked(key.layout == Layout::List));
             states.set(LibraryCommand::ShowTiles, CommandState::new().enabled(key.in_library).checked(key.layout == Layout::Tiles));
-            states.set(LibraryCommand::ZoomIn, CommandState::new().enabled(key.samples && key.zoom.0));
-            states.set(LibraryCommand::ZoomOut, CommandState::new().enabled(key.samples && key.zoom.1));
+            states.set(LibraryCommand::ZoomIn, CommandState::new().enabled(key.zoom.0));
+            states.set(LibraryCommand::ZoomOut, CommandState::new().enabled(key.zoom.1));
             states.set(LibraryCommand::ForgetMissing, CommandState::new().enabled(key.missing));
             states.set(LibraryCommand::RetryActivation, CommandState::new().enabled(key.failed));
             // Context menus show rows of their own (`sidebar::activation_items`), so these follow
@@ -572,9 +575,9 @@ impl Commands {
             }
             states.set(LibraryCommand::ClearSearch, CommandState::new().enabled(key.searching));
             states.set(LibraryCommand::EditRules, writable(&words.smart_read_only).enabled(key.writable && key.smart_filter));
-            states.set(LibraryCommand::ShowUnfit, CommandState::new().enabled(key.samples && !key.unfit_shown));
-            states.set(LibraryCommand::SwapColours, CommandState::new().enabled(key.samples).checked(key.inverted));
-            states.set(LibraryCommand::RightToLeft, CommandState::new().enabled(key.samples).checked(key.rtl));
+            states.set(LibraryCommand::ShowUnfit, CommandState::new().enabled(key.own_families && !key.unfit_shown));
+            states.set(LibraryCommand::SwapColours, CommandState::new().checked(key.inverted));
+            states.set(LibraryCommand::RightToLeft, CommandState::new().checked(key.rtl));
             states.set(LibraryCommand::CopyCss, CommandState::new().enabled(key.selected || key.collection));
             for command in [LibraryCommand::ExportCollection, LibraryCommand::ExportWebKit] {
                 states.set(command, CommandState::new().enabled(key.collection && !key.exporting));
@@ -757,10 +760,15 @@ impl Library {
                 self.view.sample.clear();
                 self.save_view();
             }
-            LibraryCommand::ClearFilters => {
-                self.clear_filters();
-                self.save_view();
-            }
+            LibraryCommand::ClearFilters => match self.place {
+                // The online fonts clear what their own panel's Clear All does: it also holds the filters of the online
+                // fonts alone, and leaves the library's Source and Status be.
+                Place::Catalogue { .. } => self.clear_online = true,
+                _ => {
+                    self.clear_filters();
+                    self.save_view();
+                }
+            },
             LibraryCommand::ShowList | LibraryCommand::ShowTiles => {
                 self.view.layout = if command == LibraryCommand::ShowList { Layout::List } else { Layout::Tiles };
                 self.save_view();
