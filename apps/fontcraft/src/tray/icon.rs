@@ -13,6 +13,13 @@ use {
 #[cfg(windows)]
 const PNG: &[u8] = include_bytes!("../../../../assets/app-icon/hicolor/32x32/apps/ai.storyteller.fontcraft.png");
 
+/// The ids of the menu's items. The menu handler muda keeps is the first one set, so the items of
+/// every icon made later have to match the ids it compares with.
+#[cfg(windows)]
+const SHOW_ID: &str = "fontcraft-tray-show";
+#[cfg(windows)]
+const QUIT_ID: &str = "fontcraft-tray-quit";
+
 /// The icon, in the tray until it is dropped.
 #[cfg(windows)]
 pub struct Icon {
@@ -26,7 +33,7 @@ pub struct Icon {
 impl Icon {
     /// Puts the icon in the tray. A click on it asks for the window, and its menu for that or to quit.
     pub fn new(ask: Ask) -> Result<Self, String> {
-        let (show, quit) = (MenuItem::new("", true, None), MenuItem::new("", true, None));
+        let (show, quit) = (MenuItem::with_id(SHOW_ID, "", true, None), MenuItem::with_id(QUIT_ID, "", true, None));
         let menu = Menu::new();
         menu.append_items(&[&show, &PredefinedMenuItem::separator(), &quit]).map_err(|e| e.to_string())?;
         let image = eframe::icon_data::from_png_bytes(PNG).map_err(|e| e.to_string())?;
@@ -65,7 +72,7 @@ impl Icon {
 
     #[cfg(test)]
     pub fn for_tests() -> Self {
-        Icon { show: MenuItem::new("", true, None), quit: MenuItem::new("", true, None), _icon: None }
+        Icon { show: MenuItem::with_id(SHOW_ID, "", true, None), quit: MenuItem::with_id(QUIT_ID, "", true, None), _icon: None }
     }
 }
 

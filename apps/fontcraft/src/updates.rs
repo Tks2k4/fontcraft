@@ -4,7 +4,7 @@
 //! it once the app has closed. What it finds stands on Settings › About too, where the update can
 //! be started later. A version chosen in the launcher is left alone.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use craft::egui::{Context, ViewportCommand, ViewportId};
 use craft::ui::dialog::{DialogHost, DialogResult};
@@ -21,6 +21,9 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// How soon an update that waits for running work looks again whether it is over.
 const WAITS: Duration = Duration::from_millis(250);
+
+/// How long after a check began its answer is waited for: past the longest the check takes.
+const LOOKS: Duration = Duration::from_secs(30);
 
 /// FontCraft as the updater knows it.
 static APP: App = App {
@@ -54,11 +57,22 @@ pub struct Updates {
     closes: bool,
     /// An update was installed or is being installed, so the app is to close.
     installing: bool,
+    /// Until when the answer of a check that began is waited for.
+    looks_until: Option<Instant>,
 }
 
 impl Default for Updates {
     fn default() -> Self {
-        Updates { updater: Updater::new(&APP, VERSION), start: false, check: false, taken: None, installs: None, installing: false, closes: false }
+        Updates {
+            updater: Updater::new(&APP, VERSION),
+            start: false,
+            check: false,
+            taken: None,
+            installs: None,
+            installing: false,
+            closes: false,
+            looks_until: None,
+        }
     }
 }
 
@@ -72,6 +86,13 @@ impl Updates {
     /// closing the window would keep it in the system tray.
     pub fn take_close(&mut self) -> bool {
         std::mem::take(&mut self.closes)
+    }
+
+    /// Whether the updater has work to do in a pass: a check or an installation to start, or one to
+    /// pick up. While the window is hidden in the tray no pass runs unless it is asked for.
+    pub fn pending(&self) -> bool {
+        let looking = self.looks_until.is_some_and(|until| Instant::now() < until);
+        self.start || self.check || self.taken.is_some() || self.updater.is_installing() || *self.updater.status() == Status::Checking || looking
     }
 
     /// Looks for a newer version now, and says what came of it.
@@ -152,8 +173,10 @@ impl Updates {
         }
         if std::mem::take(&mut self.check) {
             self.updater.check_now();
+            self.looks_until = Some(Instant::now() + LOOKS);
         } else if std::mem::take(&mut self.start) {
             self.updater.check_at_start();
+            self.looks_until = Some(Instant::now() + LOOKS);
         }
         self.installing |= self.updater.is_installing();
         self.updater.tick(ctx);

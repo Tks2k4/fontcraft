@@ -1,10 +1,10 @@
 //! The app: the services it installs (the Host, settings, the suite's appearance) and the window's shell over its views.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use craft::dialogs::service::{FilePanels, FileService};
-use craft::egui::{Context, Ui};
+use craft::egui::{Context, Ui, ViewportCommand, ViewportId};
 use craft::host::{Files, Jobs, ThreadJobs, Wake};
 use craft::i18n::{Direction, I18n, Lang};
 use craft::keymap::KeymapCommands;
@@ -34,6 +34,9 @@ use crate::words::{self, LibraryWords};
 
 /// craft-fonts' interface faces (build.rs); empty unless built with `CRAFT_FONTS_DIR`.
 static CRAFT_FONTS: &[EmbeddedFace] = include!(concat!(env!("OUT_DIR"), "/craft_fonts.rs"));
+
+/// How soon a hidden window asks for a pass again while work or an update is under way.
+const HIDDEN_PASS: Duration = Duration::from_millis(250);
 
 /// What the window shows. The shell hands it to each region it lays out.
 pub struct Views {
@@ -181,6 +184,12 @@ impl ShellApp for FontCraft {
         }
         let on = self.settings.lock().get().startup.close_to_tray;
         self.tray.logic(ctx, on && tray::AVAILABLE);
+        // No pass runs while the window is hidden unless it is asked for, and the imports, the
+        // trash and the updater go on only in one. It holds for one frame, so it is asked each time.
+        if self.tray.hidden() && (self.views.library.working() || self.views.library.updates.pending()) {
+            ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::RequestPaintWhileHidden);
+            ctx.request_repaint_after(HIDDEN_PASS);
+        }
     }
 
     fn tick(&mut self, now: Instant) -> Option<Instant> {

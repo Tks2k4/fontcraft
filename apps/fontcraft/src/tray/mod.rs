@@ -30,7 +30,7 @@ pub enum Request {
     /// Show the window.
     Show,
     /// Quit the app.
-    #[cfg_attr(not(any(windows, test)), expect(dead_code, reason = "asked by the tray's menu, on Windows only"))]
+    #[cfg(any(windows, test))]
     Quit,
 }
 
@@ -55,6 +55,10 @@ pub struct Tray {
     words: Arc<LibraryWords>,
     /// The last frame in which a close quits.
     quit_until: u64,
+    /// Frames of [`Tray::logic`] so far, which runs in each, also while the window is hidden.
+    frames: u64,
+    /// The frame in which a close hid the window.
+    closed_at: Option<u64>,
 }
 
 /// Where the window is.
@@ -81,7 +85,7 @@ impl Tray {
             wake.request_repaint_of(ViewportId::ROOT);
         });
         let window = if hidden { Window::Hiding } else { Window::Shown };
-        Tray { make, ask, requests, icon: None, running: None, on: false, window, words, quit_until: 0 }
+        Tray { make, ask, requests, icon: None, running: None, on: false, window, words, quit_until: 0, frames: 0, closed_at: None }
     }
 
     /// The menu in another language.
@@ -99,6 +103,7 @@ impl Tray {
     /// Runs each frame, also while the window is hidden: follows the setting `on`, and does what was
     /// asked of the tray.
     pub fn logic(&mut self, ctx: &Context, on: bool) {
+        self.frames += 1;
         self.follow(on);
         if self.window == Window::Hiding {
             // Without an icon nothing could show the window again.
@@ -110,6 +115,7 @@ impl Tray {
         while let Ok(request) = self.requests.try_recv() {
             match request {
                 Request::Show => self.show(ctx),
+                #[cfg(any(windows, test))]
                 Request::Quit => {
                     self.quitting(ctx);
                     ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
@@ -151,13 +157,22 @@ impl Tray {
         self.quit_until = ctx.cumulative_frame_nr() + QUIT_FRAMES;
     }
 
+    /// Whether the window is hidden in the tray, or about to be.
+    pub fn hidden(&self) -> bool {
+        self.window == Window::Hidden
+    }
+
     /// The window is asked to close. Returns whether it goes to the tray instead. A close while it is
     /// there already comes from another program, such as an installer that replaces the app, and ends it.
+    /// A second close in the frame of the first or the next, before the window is really hidden, is the
+    /// same close again (a key held down, a double click) and goes to the tray too.
     pub fn takes_close(&mut self, ctx: &Context) -> bool {
         let quits = ctx.cumulative_frame_nr() <= self.quit_until;
-        let takes = self.icon.is_some() && self.window == Window::Shown && !quits;
-        if takes {
+        let again = self.window != Window::Shown && self.closed_at.is_some_and(|frame| self.frames <= frame + 1);
+        let takes = self.icon.is_some() && (self.window == Window::Shown || again) && !quits;
+        if takes && self.window == Window::Shown {
             self.window = Window::Hiding;
+            self.closed_at = Some(self.frames);
         }
         takes
     }
@@ -204,6 +219,31 @@ mod tests {
     }
 
     #[test]
+    fn a_second_close_before_the_window_is_hidden_does_not_quit_but_one_from_the_tray_does() {
+        let ctx = Context::default();
+        let mut tray = tray(&ctx, false);
+        frame(&ctx, &mut tray, true);
+        assert!(tray.takes_close(&ctx));
+        assert!(tray.takes_close(&ctx), "a close again in the same frame");
+        assert_eq!(frame(&ctx, &mut tray, true), [ViewportCommand::Visible(false)]);
+        assert!(tray.takes_close(&ctx), "and in the frame that hides the window");
+        assert!(tray.hidden());
+        frame(&ctx, &mut tray, true);
+        assert!(!tray.takes_close(&ctx), "once it is hidden a close comes from another program");
+    }
+
+    #[test]
+    fn an_update_that_closes_the_app_from_the_tray_ends_it() {
+        let ctx = Context::default();
+        let mut tray = tray(&ctx, true);
+        frame(&ctx, &mut tray, true);
+        assert!(tray.hidden());
+        // As `FontCraft::logic` does when the updater asks for the close.
+        tray.quitting(&ctx);
+        assert!(!tray.takes_close(&ctx));
+    }
+
+    #[test]
     fn a_close_quits_again_once_the_setting_is_off() {
         let ctx = Context::default();
         let mut tray = tray(&ctx, false);
@@ -228,6 +268,8 @@ mod tests {
             ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
         }
         assert!(tray.takes_close(&ctx), "a quit that was refused is over");
+        frame(&ctx, &mut tray, true);
+        frame(&ctx, &mut tray, true);
         assert!(!tray.takes_close(&ctx), "in the tray already");
         tray.show(&ctx);
         assert!(tray.takes_close(&ctx), "shown again");

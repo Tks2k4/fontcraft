@@ -11851,8 +11851,13 @@ fn restarting_for_an_update_says_once_that_the_close_is_no_ordinary_one() {
     fx.settle();
     let closes = || shared.borrow_mut().as_mut().expect("open").updates.take_close();
     assert!(!closes(), "a ready update waits for the user");
+    let pending = || shared.borrow().as_ref().expect("open").updates.pending();
+    assert!(!pending(), "nothing for a hidden window to run a pass for");
     shared.borrow_mut().as_mut().expect("open").updates.take(Offer::Restart);
+    // A window hidden in the tray runs no pass of its own, so it is asked for one.
+    assert!(pending());
     fx.settle();
+    assert!(!pending(), "once the pass has run");
     // The tray would keep an app that isn't told so, and the update would never install.
     assert!(closes());
     assert!(!closes(), "a later close by the user goes to the tray again");

@@ -37,10 +37,12 @@ impl Running {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = listener.local_addr()?.port();
         let word = format!("{:016x}{:016x}", RandomState::new().hash_one(port), RandomState::new().hash_one(std::process::id()));
-        let running = Running { file: dir.join(FILE), said: format!("{port} {word}") };
+        let (file, said) = (dir.join(FILE), format!("{port} {word}"));
         std::fs::create_dir_all(dir)?;
-        std::fs::write(&running.file, &running.said)?;
-        std::thread::Builder::new().name("other-starts".to_owned()).spawn(move || {
+        std::fs::write(&file, &said)?;
+        // `Running` is made only once the file is written and the thread answers: its drop asks that
+        // thread to end, and a listener nobody accepts on would make it wait.
+        let spawned = std::thread::Builder::new().name("other-starts".to_owned()).spawn(move || {
             for stream in listener.incoming().flatten() {
                 match answer(stream, &word) {
                     Some(Asked::Show) => ask(Request::Show),
@@ -48,8 +50,12 @@ impl Running {
                     Some(Asked::Nothing) | None => {}
                 }
             }
-        })?;
-        Ok(running)
+        });
+        if let Err(e) = spawned {
+            let _ = std::fs::remove_file(&file);
+            return Err(e);
+        }
+        Ok(Running { file, said })
     }
 }
 
