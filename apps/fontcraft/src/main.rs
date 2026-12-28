@@ -14,6 +14,7 @@ mod look;
 mod menus;
 mod prefs;
 mod remote;
+mod scrolls;
 mod settings;
 mod shortcuts;
 mod startup;

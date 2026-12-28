@@ -12091,3 +12091,52 @@ fn a_copy_that_cannot_replace_itself_offers_the_download() {
     settle_until(&mut fx, |fx| on_screen(fx, "Download"));
     assert_eq!(shared.borrow().as_ref().expect("open").updates.offer(), Some(crate::updates::Offer::Download), "{:?}", seen(&fx));
 }
+
+#[test]
+fn the_features_tab_scrolls_its_list_and_not_the_pane_while_the_header_leaves_it_room() {
+    let (fonts, ledger) = (temp_folder("features-list-scrolls"), temp_folder("features-list-scrolls-ledger"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    fx.room(vec2(1300.0, 420.0));
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Hack"));
+        library.settings.lock().update(|prefs| prefs.details.tab = DetailsTab::Features);
+    }
+    settle_until(&mut fx, |fx| !feature_ticks(fx).is_empty());
+    let tab = |fx: &Fixture| fx.by_label("Features").expect("the tab is shown").rect;
+    let before = tab(&fx);
+    fx.frame(vec![pointer::moved(before.center()), pointer::wheel(-200.0)]).settle();
+    assert_eq!(tab(&fx), before, "the tabs stay in place");
+    let first = feature_ticks(&fx)[0].rect;
+    fx.frame(vec![pointer::moved(first.center()), pointer::wheel(-200.0)]).settle();
+    assert!(feature_ticks(&fx)[0].rect.top() < first.top(), "the list scrolled");
+    assert_eq!(tab(&fx), before, "the tabs stay in place while the list scrolls");
+}
+
+#[test]
+fn the_features_tab_is_no_taller_than_the_pane_s_view_when_the_header_does_not_fit_it() {
+    let (fonts, ledger) = (temp_folder("features-short-pane"), temp_folder("features-short-pane-ledger"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    // A pane whose view shows the header and the tab strip, but not with the pane's padding above and under the
+    // tab body as well.
+    fx.room(vec2(1300.0, 170.0));
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        library.selection = Selection::single(family(library, "Hack"));
+        library.settings.lock().update(|prefs| prefs.details.tab = DetailsTab::Features);
+    }
+    settle_until(&mut fx, |fx| !feature_ticks(fx).is_empty());
+    fx.settle();
+    let pane = fx.by_label("Details").expect("the pane shows").rect;
+    let strip = fx.by_label("Features").expect("the tab is shown").rect;
+    // The pane scrolls as far as it goes. The tab body fills one view, so the pane scrolls by the header above it and
+    // no further: a body that grew with the pane's content would add the header's height again.
+    for _ in 0..4 {
+        fx.frame(vec![pointer::moved(strip.center()), pointer::wheel(-2000.0)]).settle();
+    }
+    let moved = strip.top() - fx.by_label("Features").expect("the tab is still shown").rect.top();
+    assert!(moved > 0.0, "the tab body takes a view of its own, so the pane scrolls: {moved}");
+    assert!(moved <= strip.bottom() - pane.top(), "the pane scrolls no further than the header ({moved}) in {pane:?}, strip {strip:?}");
+}

@@ -16,7 +16,7 @@ use craft::theme::variant::Tone;
 use craft::theme_store::{AppearanceDraft, Target};
 use craft::ui::buttons::{Button, Link};
 use craft::ui::choice::{Checkbox, Radio, RadioGroup};
-use craft::ui::contract::{Bind, Entry, FieldLayout, Gap, Lazy, Props as _, SaveKey, Scroll, Show as _, ShowContainer as _};
+use craft::ui::contract::{Bind, Entry, FieldLayout, Gap, Lazy, Props as _, SaveKey, Show as _, ShowContainer as _};
 use craft::ui::dialog::Dialog;
 use craft::ui::display::{Elide, Shade, Text};
 use craft::ui::form::{Field, Help};
@@ -47,6 +47,7 @@ use crate::library::duplicates::{Duplicate, Outcome, PAGE as DUPLICATES, Ticks};
 use crate::library::{Action, Library};
 use crate::look::SuiteLook;
 use crate::prefs::{FolderImport, FolderOrder, ImportPrefs, InLibrary, Layout, Prefs, SAMPLE_SIZES as SIZES, SamePlace, SampleAlign, ScrollSpeed};
+use crate::scrolls;
 use crate::startup::{self, StartupPage};
 use crate::updates::{Offer, Updates};
 use crate::words::LibraryWords;
@@ -1145,8 +1146,8 @@ impl Pages<'_> {
             // too: the page then fits the window, and only the list scrolls.
             let shown = view_room(ui, &Env::of(ui), Axis::Y).unwrap_or(0.0);
             let room = (shown - PAGE_FOOT).max(LEAST_LIST);
-            let list = Stack::new().fill().room_height(room).scroll(Scroll::vertical()).label(words.duplicates_page.clone());
-            list.show(ui, |ui, _| {
+            let list = Stack::new().fill().room_height(room).label(words.duplicates_page.clone());
+            scrolls::nested(ui, list, Gap::Row, |ui| {
                 let focus = ui.ctx().memory(|memory| memory.focused()).and_then(|id| ui.ctx().read_response(id)).map(|focus| focus.rect);
                 let (mut focused, mut drawn) = (None, Vec::new());
                 let (mut copies, mut on_path) = (Vec::new(), None);
@@ -1257,7 +1258,7 @@ impl Pages<'_> {
                 FooterButton::new(cancel, DialogRole::Cancel),
             ])
             .show(ui, |ui, _| {
-                Stack::new().fill().scroll(Scroll::vertical()).show(ui, |ui, _| {
+                scrolls::nested(ui, Stack::new().fill(), Gap::Row, |ui| {
                     Text::new(words.duplicates_confirm_question.text(n, &shown)).role(TypeRole::Heading).show(ui);
                     Text::new(words.duplicates_confirm_from.text(n, &shown)).show(ui);
                     Stack::new().gap(Gap::None).show(ui, |ui, _| {

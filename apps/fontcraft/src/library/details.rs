@@ -26,7 +26,7 @@ use craft::ui::runtime::commands::{FireSource, fire};
 use craft::ui::runtime::env::{Env, Label};
 use craft::ui::runtime::focus::{self, FocusRequest, FocusTarget};
 use craft::ui::runtime::{frame, measure};
-use craft::ui::sections::{Panel, Section};
+use craft::ui::sections::Section;
 use craft::ui::style::{DataColor, StyleCx, TypeRole};
 use craft::ui::tabs::{Tab, TabKind, TabStrip};
 use craft::ui::text::SelectableText;
@@ -44,6 +44,7 @@ use super::marks_ui::{self, Edit, Request};
 use super::preview::Preview;
 use super::{Action, Library, Place, styles, tabs};
 use crate::prefs::DetailsTab;
+use crate::scrolls;
 use crate::words::LibraryWords;
 
 /// What the details pane keeps between frames, and with it the rule of when it shows.
@@ -341,7 +342,7 @@ fn fill(ui: &mut Ui, library: &mut Library) {
     let mut preview = std::mem::take(&mut library.details.preview);
     preview.of(&key);
     library.refresh_sources(&words);
-    Panel::new(words.details.clone()).show(ui, |ui, _| {
+    scrolls::panel(ui, words.details.clone(), |ui, visible| {
         header(ui, library, &snapshot, family, &words);
         activation_line(ui, library, &snapshot, family, &words, focus);
         marks(ui, library, &snapshot, family, &words);
@@ -366,11 +367,13 @@ fn fill(ui: &mut Ui, library: &mut Library) {
         match tab {
             DetailsTab::Styles => styles::show(ui, library, &words, &key),
             DetailsTab::Info => info(ui, library, &snapshot, family, &words),
-            DetailsTab::Glyphs => bounded(ui, |ui| tabs::glyphs::show(ui, library, &words, &key, &mut preview)),
-            DetailsTab::Test if tabs::test::fills_pane(library) => bounded(ui, |ui| tabs::test::show(ui, library, &words, &key, &mut preview)),
+            DetailsTab::Glyphs => bounded(ui, visible, |ui| tabs::glyphs::show(ui, library, &words, &key, &mut preview)),
+            DetailsTab::Test if tabs::test::fills_pane(library) => {
+                bounded(ui, visible, |ui| tabs::test::show(ui, library, &words, &key, &mut preview))
+            }
             DetailsTab::Test => tabs::test::show(ui, library, &words, &key, &mut preview),
-            DetailsTab::Features => bounded(ui, |ui| tabs::features::show(ui, library, &words, &key, &mut preview)),
-            DetailsTab::Variable => bounded(ui, |ui| tabs::variable::show(ui, library, &words, &key, &mut preview)),
+            DetailsTab::Features => bounded(ui, visible, |ui| tabs::features::show(ui, library, &words, &key, &mut preview)),
+            DetailsTab::Variable => bounded(ui, visible, |ui| tabs::variable::show(ui, library, &words, &key, &mut preview)),
             DetailsTab::Print => tabs::print::show(ui, library, &words, &key, &mut preview),
         }
     });
@@ -432,12 +435,11 @@ fn has_variable_face(snapshot: &Snapshot, family: &Family) -> bool {
 /// less room it takes the whole visible height and the pane scrolls the header away.
 const BOUNDED_SHARE: f32 = 0.5;
 
-/// Fills the rest of the pane's visible height under the tab strip. The pane's body scrolls and
+/// Fills the rest of the pane's height `visible` under the tab strip. The pane's body scrolls and
 /// so offers unbounded height; a grid or an editor needs a fixed room, which also keeps it from
 /// handing its scrolling to the pane. The height comes from where the body starts in the pane's
 /// content, so it stays the same while the pane scrolls.
-fn bounded(ui: &mut Ui, mut body: impl FnMut(&mut Ui)) {
-    let visible = ui.clip_rect().height();
+fn bounded(ui: &mut Ui, visible: f32, mut body: impl FnMut(&mut Ui)) {
     let room = visible - (ui.cursor().top() - ui.min_rect().top());
     let height = if room >= visible * BOUNDED_SHARE { room } else { visible };
     Stack::new().fill_width().room_height(height).show(ui, |ui, _| body(ui));

@@ -96,6 +96,7 @@ apps/fontcraft             package fontcraft, binary fontcraft
                            collection export (export.rs), Move to Trash (trash.rs, its record
                            for Undo in trash/record.rs), copies of a font in several files
                            (copies.rs), Import Fonts (import.rs)
+  src/scrolls.rs           scrolling areas whose content keeps clear of the always-shown scroll bar
   src/look.rs              SuiteLook: the suite's theme selection as the runtime's root values
   src/menus.rs             the menu bar: craft-menu's model over the commands, native on macOS
   src/settings.rs          the Settings window: Appearance, Library, Activation, Online, Start-up, About
