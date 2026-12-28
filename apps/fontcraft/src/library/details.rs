@@ -32,7 +32,7 @@ use craft::ui::tabs::{Tab, TabKind, TabStrip};
 use craft::ui::text::SelectableText;
 use craft_font_activation::FaceState;
 use craft_font_library::traits::script_codes;
-use craft_font_library::{Check, FaceFlags, FaceRecord, Family, FamilyActivity, FamilyKey, FileEntry, Snapshot, View};
+use craft_font_library::{Check, FaceFlags, FaceRecord, Family, FamilyActivity, FamilyKey, FileEntry, Issue, Snapshot, View, named_after_file};
 
 use super::activation::{Change, Target};
 use super::also_in::AlsoIn;
@@ -612,6 +612,12 @@ fn format_of(file: &FileEntry) -> Option<String> {
     Some(file.key.path.extension()?.to_str()?.to_ascii_uppercase())
 }
 
+/// Whether `file` is a web font (WOFF, WOFF2), by its file name or by a warning only a web font has.
+fn is_web(file: &FileEntry) -> bool {
+    let named = file.key.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("woff") || e.eq_ignore_ascii_case("woff2"));
+    named || file.check.as_ref().is_some_and(|check| !check.is_damaged() && check.issues().iter().any(Issue::in_names))
+}
+
 /// The colour tables of the family's sample face: "COLR v1 · 3 palettes", "Bitmap (sbix)". `None`
 /// for a face without colour tables or while its facts load.
 fn colour(ui: &Ui, library: &Library, snapshot: &Snapshot, family: &Family, words: &LibraryWords) -> Option<String> {
@@ -842,6 +848,11 @@ fn info(ui: &mut Ui, library: &mut Library, snapshot: &Snapshot, family: &Family
             }
         }
         let findings = match &file.check {
+            Some(Check::Warn(issues)) if is_web(file) && named_after_file(scanned, &file.key.path, issues) => {
+                Some(words.fact_no_name.as_str().to_owned())
+            }
+            // Only a web font has this as a warning.
+            Some(Check::Warn(issues)) if issues.iter().any(Issue::in_names) => Some(words.fact_names_missing.as_str().to_owned()),
             Some(Check::Ok | Check::Warn(_)) => Some(words.fact_no_findings.as_str().to_owned()),
             Some(Check::Damaged(issues)) => {
                 Some(issues.iter().map(|issue| styles::issue_text(issue, words)).collect::<Vec<_>>().join(words.outcome_join.as_str()))

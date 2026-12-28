@@ -133,7 +133,8 @@ in Settings (the Settings button on the rail at the window's edge, or Cmd or Ctr
 - **Linux**: the app links the files in `~/.local/share/fonts/fontcraft`. Programs that
   are already running may need a restart. Flatpak and Snap programs may not see the fonts.
 
-Damaged fonts are never activated. A font that would replace a font of the system is not
+Damaged fonts are never activated. A web font (WOFF, WOFF2) that has no name inside is activated
+under its file name; its file is not changed. A font that would replace a font of the system is not
 activated either, unless you choose "Activate anyway" in the dialog that asks. A folder that is
 not connected keeps its active fonts waiting, and the library says so.
 

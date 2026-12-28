@@ -193,6 +193,12 @@ impl ScannedFace {
     }
 }
 
+/// A face's full name as the system shows it: the family, with the style unless it is regular.
+pub fn full_name(family: &str, style: &str) -> String {
+    let style = style.trim();
+    if style.is_empty() || style.eq_ignore_ascii_case("regular") { family.to_owned() } else { format!("{family} {style}") }
+}
+
 /// The name `id` in English when the font has it, else in the first readable record.
 fn name_string(name: &Name<'_>, id: NameId) -> Option<String> {
     let rank = |r: &NameRecord| match (r.platform_id(), r.encoding_id(), r.language_id()) {

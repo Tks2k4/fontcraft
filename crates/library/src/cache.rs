@@ -23,9 +23,9 @@ pub const FILE_NAME: &str = "library-index.v1.bin";
 
 const MAGIC: &[u8; 8] = b"CFLIBIDX";
 const VERSION: u32 = 11;
-/// The version whose files were read without the faces that have no family name. Its layout is that
-/// of [`VERSION`], and all of it is kept; the files that can hold such a face are read again
-/// ([`can_hide_unnamed`]).
+/// The version whose files were read without the faces that have no family name, and whose web fonts
+/// short of names count as damaged. Its layout is that of [`VERSION`], and all of it is kept; the
+/// files this can concern are read again ([`reads_differently`]).
 const WITHOUT_UNNAMED: u32 = 10;
 const HEADER: usize = 20;
 
@@ -110,22 +110,24 @@ pub fn read(path: &Path) -> Result<Index, CacheError> {
     }
     let mut index: Index = postcard::from_bytes(body).map_err(CacheError::Decode)?;
     if version == Some(WITHOUT_UNNAMED) {
-        for entry in index.files.iter_mut().filter(|entry| can_hide_unnamed(entry)) {
+        for entry in index.files.iter_mut().filter(|entry| reads_differently(entry)) {
             entry.key.stamp = entry.key.stamp.outdated();
         }
     }
     Ok(index)
 }
 
-/// Whether the file of `entry` can hold a face without a family name that the entry doesn't show:
-/// it lists no face, a face with a blank family, or it can be a collection, by its extension or by
-/// a face past the first. A collection named as a single font that lists only its first face isn't
-/// told from one.
-fn can_hide_unnamed(entry: &FileEntry) -> bool {
+/// Whether the file of `entry` has to be read again after [`WITHOUT_UNNAMED`]. It can hold a face
+/// without a family name that the entry doesn't show: it lists no face, a face with a blank family,
+/// or it can be a collection, by its extension or by a face past the first. Or it is called damaged
+/// for its names only, which a web font isn't. A collection named as a single font that lists only
+/// its first face isn't told from one.
+fn reads_differently(entry: &FileEntry) -> bool {
     let collection = |extension: &str| ["ttc", "otc", "woff2"].iter().any(|c| extension.eq_ignore_ascii_case(c));
     entry.faces.is_empty()
         || entry.faces.iter().any(|face| face.index > 0 || blank(&face.family))
         || entry.key.path.extension().and_then(|e| e.to_str()).is_some_and(collection)
+        || entry.check.as_ref().is_some_and(|check| check.is_damaged() && !check.clone().for_web_font().is_damaged())
 }
 
 /// Writes `index` to the cache file at `path`, replacing it whole or not at all.
@@ -180,6 +182,7 @@ pub(crate) fn load(path: &Path) -> Option<Index> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::check::{Check, Issue};
     use crate::face::{FaceFlags, ScannedFace};
     use crate::id::{FileKey, Stamp};
 
@@ -212,6 +215,7 @@ mod tests {
 
     #[test]
     fn an_index_from_before_unnamed_fonts_keeps_every_entry_and_reads_again_those_that_can_hide_one() {
+        let checked = |name: &str, issue: Issue| FileEntry { check: Some(Check::Damaged(vec![issue])), ..entry(name, &[(0, "Named")]) };
         let cases = [
             (entry("Named.ttf", &[(0, "Named")]), false),
             (entry("Named.woff", &[(0, "Named")]), false),
@@ -220,6 +224,8 @@ mod tests {
             (entry("Collection.TTC", &[(0, "Named")]), true),
             (entry("Collection.woff2", &[(0, "Named")]), true),
             (entry("Named as one font.ttf", &[(0, "Named"), (1, "Named")]), true),
+            (checked("Short of names.woff", Issue::NoPostScriptName), true),
+            (checked("Damaged.woff", Issue::BadMagic), false),
         ];
         let path = std::env::temp_dir().join(format!("craft-library-cache-{}.bin", std::process::id()));
         let index = Index {

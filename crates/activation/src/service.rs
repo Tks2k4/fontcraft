@@ -15,7 +15,9 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use craft::font_catalog::Catalog;
-use craft_font_library::{Check, FaceFlags, FaceId, FileEntry, FileKey, Issue, ScannedFace, Snapshot, Stamp, Status, Wake, read_file, unpack};
+use craft_font_library::{
+    Check, FaceFlags, FaceId, FileEntry, FileKey, Issue, ScannedFace, Snapshot, Stamp, Status, Wake, WebFont, read_file, unpack,
+};
 
 use crate::backend::{FileJob, OsError, OsFonts};
 use crate::conflicts::{Answer, Clash, Conflict, Conflicts, Finding, InstalledIndex, Places, choice, classify, version};
@@ -2303,13 +2305,15 @@ fn pairs<'a>(old: &[(FaceId, &'a str)], new: &[(FaceId, &'a str)]) -> Vec<(FaceI
 type Placed = (usize, FaceId);
 
 /// The integrity of a candidate's file: the library's result for it as read, else the ledger's
-/// for its sha256, else checked now and added to `checked`.
+/// for its sha256, else checked now and added to `checked`. The ledger's results are of the plain
+/// font a web font holds, so [`Check::for_web_font`] is applied to them too.
 fn integrity(ledger: &Ledger, c: &mut Candidate, checked: &mut Vec<(String, Check)>) -> Result<Check, String> {
     if let Some(check) = &c.entry.check {
         return Ok(check.clone());
     }
     let data = std::fs::read(&c.entry.key.path).map_err(|e| format!("the file can't be read: {e}"))?;
     let sha256 = sha256_bytes(&data);
+    let web = WebFont::of(&data).is_some();
     let cached = ledger.check(&sha256).or_else(|| checked.iter().find(|(s, _)| *s == sha256).map(|(_, check)| check)).cloned();
     let check = match cached {
         Some(check) => check,
@@ -2321,7 +2325,7 @@ fn integrity(ledger: &Ledger, c: &mut Candidate, checked: &mut Vec<(String, Chec
         }
     };
     c.sha256 = Some(sha256);
-    Ok(check)
+    Ok(if web { check.for_web_font() } else { check })
 }
 
 /// What the journal records about a file to register.
@@ -2338,10 +2342,9 @@ fn new_file(entry: &FileEntry, sha256: String) -> NewFile {
     }
 }
 
-/// The face's full name as the system shows it: the family, with the style unless it is regular.
+/// The face's full name as the system shows it.
 fn full_name(face: &ScannedFace) -> String {
-    let style = face.style.trim();
-    if style.is_empty() || style.eq_ignore_ascii_case("regular") { face.family.clone() } else { format!("{} {style}", face.family) }
+    craft_font_library::full_name(&face.family, &face.style)
 }
 
 /// The other font a finding about the file at `path` names.

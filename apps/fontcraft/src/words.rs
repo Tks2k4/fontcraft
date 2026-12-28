@@ -367,6 +367,10 @@ craft::ui::words! {
         fact_checks: "fontLibrary.factChecks" = "Integrity";
         fact_technical_notes: "fontLibrary.factTechnicalNotes" = "Technical notes";
         fact_no_findings: "fontLibrary.factNoFindings" = "No problems found";
+        /// In place of "No problems found" for a web font (WOFF, WOFF2) without a family name, or one
+        /// that lacks another name programs need.
+        fact_no_name: "fontLibrary.factNoName" = "The font has no name inside. It is activated under its file name.";
+        fact_names_missing: "fontLibrary.factNamesMissing" = "The font lacks a valid name for programs to find it by. It gets one when it is activated.";
         // Rows and cards.
         badge_inactive: "fontLibrary.badgeInactive" = "Inactive";
         empty_collection_title: "fontLibrary.emptyCollectionTitle" = "No fonts in this collection yet";

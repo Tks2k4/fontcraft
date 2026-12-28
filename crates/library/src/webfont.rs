@@ -100,7 +100,7 @@ fn woff_unpacked_len(data: &[u8]) -> Option<u64> {
 
 /// Sets `head.checkSumAdjustment` of the single font `font` to fit its bytes, which unpacking
 /// may have laid out differently from the font the web font was made from.
-fn settle_adjustment(font: &mut [u8]) {
+pub(crate) fn settle_adjustment(font: &mut [u8]) {
     let be32 = |b: &[u8], at: usize| b.get(at..at + 4).and_then(|s| s.try_into().ok()).map(u32::from_be_bytes);
     let Some(tables) = font.get(4..6).map(|b| usize::from(u16::from_be_bytes([b[0], b[1]]))) else { return };
     let Some(head) = (0..tables).map(|i| 12 + 16 * i).find(|&r| font.get(r..r + 4) == Some(b"head")) else { return };

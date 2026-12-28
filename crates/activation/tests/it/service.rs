@@ -1883,3 +1883,48 @@ fn a_web_font_is_activated_as_its_unpacked_plain_font_which_deactivating_removes
     assert!(os.registered().is_empty());
     assert!(!plain.exists(), "the plain font goes with its registration");
 }
+
+/// Two web fonts with one file name and no names inside: each is activated as a plain font named after
+/// the file, with a PostScript name of its own. One damaged otherwise is refused.
+#[test]
+fn web_fonts_without_names_are_activated_under_their_file_name() {
+    let setup = Setup::new("svc-woff-unnamed");
+    // The font with its table `tag` under a tag no program knows.
+    let without = |font: &[u8], tag: &[u8; 4]| {
+        let mut font = font.to_vec();
+        let tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
+        let at = (0..tables).map(|i| 12 + 16 * i).find(|&at| font[at..at + 4] == *tag).unwrap();
+        font[at + 3] = b'~';
+        font
+    };
+    let font = |folder: &str, bytes: &[u8]| {
+        std::fs::create_dir_all(setup.library.join(folder)).unwrap();
+        setup.font(&format!("{folder}/font.woff"), &woff(&without(bytes, b"name")))
+    };
+    let entries = [font("a", HACK_REGULAR), font("b", UBUNTU_LIGHT), font("c", &without(HACK_REGULAR, b"cmap"))];
+    let [a, b, damaged] = [0, 1, 2].map(|i: usize| entries[i].faces[0].id);
+    let os = Arc::new(Fake::default());
+    let service = setup.start(entries.to_vec(), &os);
+    let copies = || -> Vec<(PathBuf, Vec<u8>)> {
+        os.registered().iter().map(|artifact| (artifact.file().to_path_buf(), std::fs::read(artifact.file()).unwrap())).collect()
+    };
+
+    run(&service, Request::Activate(vec![a, b, damaged]));
+    let state = service.state();
+    assert_eq!((state.face(a), state.face(b)), (&FaceState::Active, &FaceState::Active));
+    assert!(matches!(state.face(damaged), FaceState::Blocked(Blocked::Damaged(_))), "{:?}", state.face(damaged));
+    let first = copies();
+    assert_eq!(first.len(), 2);
+    let mut postscript = BTreeSet::new();
+    for (path, _) in &first {
+        let copy = read_file(path).unwrap();
+        assert_eq!((copy.faces[0].family.as_str(), copy.faces[0].style.as_str()), ("font", "Regular"));
+        postscript.extend(copy.faces[0].postscript_name.clone());
+    }
+    assert_eq!(postscript.len(), 2, "{postscript:?}");
+
+    run(&service, Request::Deactivate(vec![a, b]));
+    assert!(first.iter().all(|(path, _)| !path.exists()), "the plain fonts go with their registrations");
+    run(&service, Request::Activate(vec![a, b]));
+    assert!(copies() == first, "the same plain fonts again");
+}

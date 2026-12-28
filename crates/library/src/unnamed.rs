@@ -87,8 +87,13 @@ pub(crate) fn name_by_file(faces: &mut [ScannedFace], path: &Path) {
     }
 }
 
+/// Whether `face` has no family name of its own and isn't named yet ([`name_by_file`]).
+pub(crate) fn is_unnamed(face: &ScannedFace) -> bool {
+    face.family == UNNAMED
+}
+
 /// The name of the file at `path` without its extension, or with it when nothing else is there.
-fn file_name(path: &Path) -> String {
+pub(crate) fn file_name(path: &Path) -> String {
     let text = |name: Option<&OsStr>| name.map(|name| name.to_string_lossy().into_owned()).filter(|name| !blank(name));
     text(path.file_stem()).or_else(|| text(path.file_name())).unwrap_or_default()
 }
@@ -99,7 +104,7 @@ pub(crate) fn blank(name: &str) -> bool {
 }
 
 /// How many faces `font` says it holds, at most [`MAX_FACES`]; a single font is one.
-fn face_count(font: &mut impl ReadAt) -> u32 {
+pub(crate) fn face_count(font: &mut impl ReadAt) -> u32 {
     let Some(header) = font.read_at(0, 12) else { return 0 };
     if !header.starts_with(b"ttcf") {
         return 1;
@@ -226,7 +231,7 @@ impl<R: ReadAt> ReadAt for Capped<'_, R> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use epaint_default_fonts::HACK_REGULAR;
 
     use super::*;
@@ -234,7 +239,7 @@ mod tests {
     use crate::webfont::tests::woff;
 
     /// Hack with `names` (name ID and text) as its whole `name` table, or none, and `more` tables.
-    fn hack(names: Option<&[(u16, &str)]>, more: &[([u8; 4], Vec<u8>)]) -> Vec<u8> {
+    pub(crate) fn hack(names: Option<&[(u16, &str)]>, more: &[([u8; 4], Vec<u8>)]) -> Vec<u8> {
         let mut font = HACK_REGULAR;
         let (version, tables) = directory(&mut font, 0).unwrap();
         let mut parts: Vec<([u8; 4], Vec<u8>)> =
@@ -260,7 +265,7 @@ mod tests {
     }
 
     /// An `fvar` table with a weight axis from 400 to 700 and an instance at 700 called by name 257.
-    fn weights() -> Vec<u8> {
+    pub(crate) fn weights() -> Vec<u8> {
         let mut table: Vec<u8> = [1, 0, 16, 2, 1, 20, 1, 8].into_iter().flat_map(u16::to_be_bytes).collect();
         table.extend_from_slice(b"wght");
         table.extend([400u16, 0, 400, 0, 700, 0, 0, 256, 257, 0, 700, 0].into_iter().flat_map(u16::to_be_bytes));
@@ -268,7 +273,7 @@ mod tests {
     }
 
     /// The collection of `fonts`.
-    fn collection(fonts: &[Vec<u8>]) -> Vec<u8> {
+    pub(crate) fn collection(fonts: &[Vec<u8>]) -> Vec<u8> {
         let mut out = b"ttcf\0\x01\0\0".to_vec();
         out.extend_from_slice(&(fonts.len() as u32).to_be_bytes());
         let mut start = 12 + 4 * fonts.len();
