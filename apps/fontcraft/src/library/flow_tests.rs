@@ -11608,7 +11608,7 @@ fn a_font_whose_folder_s_file_was_gone_is_not_mentioned_after_deactivate_all() {
 
 #[test]
 fn the_features_tab_scrolls_its_list_and_not_the_pane_while_the_header_leaves_it_room() {
-    let (fonts, ledger) = (temp_folder("features-room"), temp_folder("features-room-ledger"));
+    let (fonts, ledger) = (temp_folder("features-list-scrolls"), temp_folder("features-list-scrolls-ledger"));
     let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
     fx.room(vec2(1300.0, 420.0));
     {
