@@ -536,7 +536,7 @@ fn after_a_click_on_a_family_the_arrows_move_through_the_families_and_enter_and_
 }
 
 /// `font` with one byte of its glyph data changed: a different face with the same names.
-fn edited(font: &[u8]) -> Vec<u8> {
+pub(crate) fn edited(font: &[u8]) -> Vec<u8> {
     edited_by(font, 1)
 }
 

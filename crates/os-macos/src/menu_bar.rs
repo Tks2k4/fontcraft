@@ -103,13 +103,16 @@ impl Target {
         unsafe { msg_send![super(target), init] }
     }
 
-    /// An item of the menu that calls `action`, one of this class's, or holds a submenu.
+    /// An item of the menu that calls `action`, one of this class's; without one it is for a submenu,
+    /// for which AppKit sets its own action.
     fn item(&self, mtm: MainThreadMarker, action: Option<Sel>) -> Retained<NSMenuItem> {
         let empty = NSString::new();
         // SAFETY: `action` is a selector of this class with an action's signature.
         let item = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), &empty, action, &empty) };
-        // SAFETY: the item keeps no reference to its target, which `MenuBarIcon` holds as long as the item.
-        unsafe { item.setTarget(Some(self)) };
+        if action.is_some() {
+            // SAFETY: the item keeps no reference to its target, which `MenuBarIcon` holds as long as the item.
+            unsafe { item.setTarget(Some(self)) };
+        }
         item
     }
 }

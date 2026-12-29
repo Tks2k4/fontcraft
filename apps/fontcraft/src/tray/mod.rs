@@ -1,8 +1,8 @@
 //! Close to the system tray, or to the menu bar on macOS: while the setting is on, closing the
 //! window hides it, and FontCraft goes on running behind an icon there, whose menu shows the window
-//! again, turns fonts off and collections on or off, or quits. On macOS the app's icon in the Dock goes and comes with the window, and opening
-//! the app again shows it. Not on Linux, where a hidden window could be out of reach, as not every
-//! desktop has a tray.
+//! again, turns fonts off and collections on or off, or quits. On macOS the app's icon in the Dock
+//! goes and comes with the window, and opening the app again shows it. Not on Linux, where a hidden
+//! window could be out of reach, as not every desktop has a tray.
 
 mod icon;
 mod menu;

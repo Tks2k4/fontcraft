@@ -160,8 +160,9 @@ impl FontCraft {
             return;
         }
         // No pass reads the library for a window that isn't on screen.
-        if self.tray.hidden() || !WindowHost::of(ctx).visible() {
-            self.views.library.sync(false);
+        if !WindowHost::of(ctx).visible() {
+            let focused = ctx.input(|input| input.raw.focused);
+            self.views.library.sync(focused);
         }
         for pick in picks {
             self.views.library.tray_pick(ctx, pick);
@@ -365,13 +366,14 @@ mod tests {
     use craft::ui::runtime::commands::FireSource;
     use craft::ui::shell::embed;
     use craft::ui::testing::Fixture;
-    use craft_font_activation::Fake;
+    use craft_font_activation::ledger::BACKUP;
+    use craft_font_activation::{Fake, OsError};
     use craft_font_library::{MarkId, MarksStore};
     use epaint_default_fonts::{HACK_REGULAR, UBUNTU_LIGHT};
 
     use super::*;
     use crate::library::activation::{ASK_ABOVE, Setup};
-    use crate::library::flow_tests::{TempFolder, renamed, temp_folder};
+    use crate::library::flow_tests::{TempFolder, edited, renamed, temp_folder};
     use crate::menus::Clicks;
     use crate::tray::Mark;
 
@@ -443,6 +445,10 @@ mod tests {
         events: Vec<Event>,
         /// A window that isn't on screen runs a pass when it asks for one.
         paints_hidden: bool,
+        /// A window that isn't on screen hasn't the focus.
+        loses_focus: bool,
+        /// The system's fonts.
+        system: Arc<Fake>,
         /// What the last frame asked of the main window.
         asked: Vec<ViewportCommand>,
         /// A paint of the hidden window was asked for and hasn't come yet.
@@ -470,6 +476,7 @@ mod tests {
             ctx.set_embed_viewports(false);
             Context::set_immediate_viewport_renderer(show_window);
             WindowHost::of(&ctx).keep_access_trees();
+            let system = Arc::new(Fake::default());
             let env = || FontEnv { root: folder.0.clone(), ..FontEnv::default() };
             let app = FontCraft::over(
                 &ctx,
@@ -478,7 +485,7 @@ mod tests {
                 Tray::for_tests,
                 |ctx, language| FontsView::over(ctx, language, Arc::new(Catalog::new(env()).with_font_service(false)), Arc::new(NoStore)),
                 |ctx, language, settings| {
-                    let setup = Setup::with_installed(Box::new(Arc::new(Fake::default())), folder.0.clone(), Vec::new());
+                    let setup = Setup::with_installed(Box::new(Arc::clone(&system)), folder.0.clone(), Vec::new());
                     Library::with_marks(ctx, language, MarksStore::in_memory(), None, setup, settings)
                 },
             );
@@ -489,6 +496,8 @@ mod tests {
                 clicks: Rc::clone(&clicks),
                 events: Vec::new(),
                 paints_hidden: true,
+                loses_focus: false,
+                system: Arc::clone(&system),
                 asked: Vec::new(),
                 paint_asked: false,
                 count: 0,
@@ -509,7 +518,7 @@ mod tests {
         /// One frame, in which `also` runs first. No frame may ask for a paint of the minimized window, and
         /// the window may close only as the app decided.
         fn frame(&mut self, also: impl FnOnce(&mut FontCraft, &Context)) {
-            let Screen { app, ctx, events, paints_hidden, asked, paint_asked, count, ended, ended_in, closed, .. } = self;
+            let Screen { app, ctx, events, paints_hidden, loses_focus, asked, paint_asked, count, ended, ended_in, closed, .. } = self;
             *count += 1;
             let now = *count;
             embed::before_input(ctx, |output| {
@@ -519,6 +528,7 @@ mod tests {
             let minimized = PLACE.get() == Place::Minimized;
             let passes = PLACE.get() == Place::Shown || (*paints_hidden && *paint_asked);
             let mut input = windows();
+            input.focused = !*loses_focus || PLACE.get() == Place::Shown;
             let close = asked.contains(&ViewportCommand::Close);
             if close && let Some(main) = input.viewports.get_mut(&ViewportId::ROOT) {
                 main.events.push(ViewportEvent::Close);
@@ -671,6 +681,7 @@ mod tests {
     /// them in one collection that the icon's menu offers.
     fn hidden_with_a_collection(name: &str, fonts: &[Vec<u8>]) -> (Screen, MarkId) {
         let mut screen = Screen::new(name);
+        screen.loses_focus = true;
         screen.go(Place::InTray);
         screen.paints_hidden = false;
         let folder = screen._folder.0.join("fonts");
@@ -712,6 +723,54 @@ mod tests {
         screen.frames(3);
         assert_eq!(PLACE.get(), Place::Shown);
         assert!(!screen.app.tray.menu().deactivate_all, "nothing is turned on before the answer");
+    }
+
+    /// The window comes back for an error and gets the focus, for which it looks at the fonts again. The error
+    /// is still there then, and the same one shows the window again.
+    #[test]
+    fn an_error_of_a_pick_shows_the_window_and_stays() {
+        let (mut screen, id) = hidden_with_a_collection("tray-error", &[HACK_REGULAR.to_vec()]);
+        screen.app.tray.icon_picks(Pick::Collection(id));
+        screen.wait(|app| app.tray.menu().deactivate_all && !app.views.library.tray_watching());
+        // A folder in the place of the ledger's backup, so no change is saved.
+        let backup = screen._folder.0.join(BACKUP);
+        let _ = std::fs::remove_file(&backup);
+        std::fs::create_dir(&backup).expect("the folder is made");
+        for time in ["the first time", "again"] {
+            screen.app.tray.icon_picks(Pick::DeactivateAll);
+            screen.wait(|_| PLACE.get() == Place::Shown);
+            screen.frames(3);
+            assert!(screen.app.views.library.settled_activation().error.is_some(), "{time}");
+            screen.go(Place::InTray);
+        }
+    }
+
+    /// Fonts that are turned off take the open question about them along.
+    #[test]
+    fn turning_off_the_fonts_of_an_open_question_does_not_show_the_window() {
+        let (mut screen, id) = hidden_with_a_collection("tray-question", &[HACK_REGULAR.to_vec(), edited(HACK_REGULAR)]);
+        // The collection counts as on while its fonts wait for the answer.
+        for (place, off) in [(Place::InTray, Pick::DeactivateAll), (Place::Minimized, Pick::Collection(id))] {
+            screen.app.tray.icon_picks(Pick::Collection(id));
+            screen.wait(|_| PLACE.get() == Place::Shown);
+            screen.go(place);
+            assert!(screen.app.views.library.settled_activation().decision.is_some(), "{off:?}: the question is open");
+            screen.app.tray.icon_picks(off);
+            screen.wait(|app| !app.views.library.tray_watching());
+            assert_eq!(PLACE.get(), place, "{off:?}");
+            assert!(screen.app.views.library.settled_activation().decision.is_none(), "{off:?}");
+        }
+    }
+
+    #[test]
+    fn a_font_the_system_does_not_take_shows_the_window() {
+        for error in [OsError::Failed("no".into()), OsError::Unsupported("no".into())] {
+            let (mut screen, id) = hidden_with_a_collection("tray-refused", &[HACK_REGULAR.to_vec()]);
+            screen.system.fail(screen._folder.0.join("fonts").join("0.ttf"), error.clone());
+            screen.app.tray.icon_picks(Pick::Collection(id));
+            screen.wait(|app| !app.views.library.tray_watching());
+            assert_eq!(PLACE.get(), Place::Shown, "{error:?}");
+        }
     }
 
     /// As macOS asks when the user logs out.
