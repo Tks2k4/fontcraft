@@ -366,7 +366,7 @@ mod tests {
     use craft::ui::runtime::commands::FireSource;
     use craft::ui::shell::embed;
     use craft::ui::testing::Fixture;
-    use craft_font_activation::ledger::BACKUP;
+    use craft_font_activation::ledger::{BACKUP, LEDGER};
     use craft_font_activation::{Fake, OsError};
     use craft_font_library::{MarkId, MarksStore};
     use epaint_default_fonts::{HACK_REGULAR, UBUNTU_LIGHT};
@@ -745,21 +745,40 @@ mod tests {
         }
     }
 
-    /// Fonts that are turned off take the open question about them along.
+    /// Fonts that are turned off take the open question about them along, and its dialog. The next question is
+    /// asked again.
     #[test]
-    fn turning_off_the_fonts_of_an_open_question_does_not_show_the_window() {
+    fn turning_off_the_fonts_of_an_open_question_takes_it_away_and_does_not_show_the_window() {
         let (mut screen, id) = hidden_with_a_collection("tray-question", &[HACK_REGULAR.to_vec(), edited(HACK_REGULAR)]);
+        let ctx = screen.ctx.clone();
+        // The decision that the dialog in the window asks about.
+        let dialog = |app: &FontCraft| WindowDialogs::of(&ctx, &WindowKey::main()).with(|dialogs| app.views.library.activation_ui.asked_in(dialogs));
         // The collection counts as on while its fonts wait for the answer.
         for (place, off) in [(Place::InTray, Pick::DeactivateAll), (Place::Minimized, Pick::Collection(id))] {
             screen.app.tray.icon_picks(Pick::Collection(id));
-            screen.wait(|_| PLACE.get() == Place::Shown);
+            screen.wait(|app| PLACE.get() == Place::Shown && dialog(&*app).is_some());
             screen.go(place);
-            assert!(screen.app.views.library.settled_activation().decision.is_some(), "{off:?}: the question is open");
+            let open = screen.app.views.library.settled_activation().decision.as_ref().map(|decision| decision.id);
+            assert!(open.is_some() && dialog(&screen.app) == open, "{off:?}: the question is open and not answered");
             screen.app.tray.icon_picks(off);
             screen.wait(|app| !app.views.library.tray_watching());
             assert_eq!(PLACE.get(), place, "{off:?}");
             assert!(screen.app.views.library.settled_activation().decision.is_none(), "{off:?}");
+            screen.app.tray.show(&screen.ctx);
+            screen.frames(3);
+            assert_eq!((PLACE.get(), dialog(&screen.app)), (Place::Shown, None), "{off:?}");
         }
+    }
+
+    /// The menu was drawn while activation could be changed.
+    #[test]
+    fn a_pick_that_is_refused_shows_the_window() {
+        let (mut screen, id) = hidden_with_a_collection("tray-read-only", &[HACK_REGULAR.to_vec()]);
+        std::fs::write(screen._folder.0.join(LEDGER), b"{").expect("the ledger is damaged");
+        screen.app.tray.icon_picks(Pick::Collection(id));
+        screen.wait(|app| !app.views.library.tray_watching());
+        assert_eq!(PLACE.get(), Place::Shown);
+        assert!(screen.app.views.library.settled_activation().refused.is_some());
     }
 
     #[test]
