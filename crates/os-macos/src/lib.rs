@@ -73,9 +73,9 @@ pub fn unregister_session(path: &Path) -> Result<(), Error> {
     }
 }
 
-/// Whether the font file at `path` is registered for the login session. CoreText registers a file
-/// under its name on disk and compares names exactly here, so a `path` that spells a folder in
-/// another case, as a case-insensitive volume allows, is also looked up as the disk spells it.
+/// Whether the font file at `path` is registered for the login session. CoreText compares the
+/// letters of a path exactly here, while a case-insensitive volume takes a folder's name in any
+/// case. So `path` is also looked up as its real path: names as the disk spells them, links resolved.
 pub fn session_registered(path: &Path) -> bool {
     let registered = |path: &Path| url(path).is_ok_and(|u| scope(&u) == CTFontManagerScope::Session);
     registered(path) || path.canonicalize().is_ok_and(|real| registered(&real))
