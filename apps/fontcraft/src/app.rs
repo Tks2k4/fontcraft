@@ -31,7 +31,7 @@ use crate::menus::Menus;
 use crate::prefs::{self, DataPlace, Prefs};
 use crate::remote::{FontsPanelWords, install_interface_fonts};
 use crate::startup::autostart;
-use crate::tray::Tray;
+use crate::tray::{Pick, Tray};
 use crate::words::{self, LibraryWords};
 
 /// craft-fonts' interface faces (build.rs); empty unless built with `CRAFT_FONTS_DIR`.
@@ -152,6 +152,37 @@ impl FontCraft {
         }
     }
 
+    /// Carries out what the tray's menu asked for the fonts, shows the window when the app has to
+    /// ask or report something about it, and brings the menu up to date. `blocked` is as for
+    /// [`Tray::logic`].
+    fn serve_tray(&mut self, ctx: &Context, picks: Vec<Pick>, blocked: bool) {
+        if !self.tray.has_icon() {
+            return;
+        }
+        // No pass reads the library for a window that isn't on screen.
+        if self.tray.hidden() || !WindowHost::of(ctx).visible() {
+            self.views.library.sync(false);
+        }
+        for pick in picks {
+            self.views.library.tray_pick(ctx, pick);
+        }
+        if self.views.library.tray_needs_window() {
+            self.tray.bring_forward(ctx, blocked);
+        }
+        if self.views.library.tray_watching() {
+            // The worker's last wake may come before it counts as idle.
+            ctx.request_repaint_after(HIDDEN_PASS);
+        }
+        self.refresh_tray_menu();
+    }
+
+    fn refresh_tray_menu(&mut self) {
+        if self.tray.has_icon() {
+            let menu = self.views.library.tray_menu();
+            self.tray.set_menu(menu);
+        }
+    }
+
     /// Switches the interface to `lang` at once: the words and command labels the Host gives,
     /// the text direction, the interface fonts for its script, the menus, and how the library
     /// sorts and searches names.
@@ -204,7 +235,10 @@ impl ShellApp for FontCraft {
         let on = self.settings.lock().get().startup.close_to_tray;
         // In full screen Settings shows inside the main window, and blocks nothing outside it.
         let blocked = self.views.library.activation_ui.settings.open && ctx.input(|input| input.raw.viewports.len() > 1);
-        self.tray.logic(ctx, on, blocked);
+        let picks = self.tray.logic(ctx, on, blocked);
+        if !self.tray.quits() {
+            self.serve_tray(ctx, picks, blocked);
+        }
         if self.tray.quits() {
             // Of the app's windows only this one refuses the main window's close.
             let words = self.host.words().set::<LibraryWords>();
@@ -312,6 +346,8 @@ impl ShellApp for FontCraft {
             // ShellApp gives no window handle, so the panels show free-standing.
             panels.pump_with(dialogs, None::<&eframe::Frame>);
         });
+        // After the pass's changes, as no other frame may follow it.
+        self.refresh_tray_menu();
     }
 }
 
@@ -330,12 +366,14 @@ mod tests {
     use craft::ui::shell::embed;
     use craft::ui::testing::Fixture;
     use craft_font_activation::Fake;
-    use craft_font_library::MarksStore;
+    use craft_font_library::{MarkId, MarksStore};
+    use epaint_default_fonts::{HACK_REGULAR, UBUNTU_LIGHT};
 
     use super::*;
-    use crate::library::activation::Setup;
-    use crate::library::flow_tests::{TempFolder, temp_folder};
+    use crate::library::activation::{ASK_ABOVE, Setup};
+    use crate::library::flow_tests::{TempFolder, renamed, temp_folder};
     use crate::menus::Clicks;
+    use crate::tray::Mark;
 
     /// Where the main window is.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -591,6 +629,19 @@ mod tests {
             assert_eq!(self.app.views.library.activation_ui.settings.typed_server(), "https://typed.example");
         }
 
+        /// Runs frames, giving the library's threads time, until `done`.
+        fn wait(&mut self, mut done: impl FnMut(&mut FontCraft) -> bool) {
+            let started = Instant::now();
+            loop {
+                self.frames(1);
+                if done(&mut self.app) {
+                    return;
+                }
+                assert!(started.elapsed() < Duration::from_secs(20), "it never happened");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+
         /// Brings the main window to `place`.
         fn go(&mut self, place: Place) {
             if place == Place::InTray {
@@ -614,6 +665,53 @@ mod tests {
                 self.frames(1);
             }
         }
+    }
+
+    /// The window is in the tray, no pass runs for it, and the library has read `fonts` since, all of
+    /// them in one collection that the icon's menu offers.
+    fn hidden_with_a_collection(name: &str, fonts: &[Vec<u8>]) -> (Screen, MarkId) {
+        let mut screen = Screen::new(name);
+        screen.go(Place::InTray);
+        screen.paints_hidden = false;
+        let folder = screen._folder.0.join("fonts");
+        std::fs::create_dir_all(&folder).expect("the folder is made");
+        for (at, font) in fonts.iter().enumerate() {
+            std::fs::write(folder.join(format!("{at}.ttf")), font).expect("a font is written");
+        }
+        screen.app.views.library.read_folder(&folder);
+        let mut id = None;
+        screen.wait(|app| {
+            id = id.or_else(|| app.views.library.collect_all(fonts.len()));
+            id.is_some() && app.tray.menu().collections.first().is_some_and(|entry| entry.enabled)
+        });
+        (screen, id.expect("the collection is made"))
+    }
+
+    #[test]
+    fn the_icon_s_menu_turns_a_collection_on_and_all_fonts_off_while_the_window_stays_hidden() {
+        let (mut screen, id) = hidden_with_a_collection("tray-pick", &[HACK_REGULAR.to_vec(), UBUNTU_LIGHT.to_vec()]);
+        let mark = |app: &FontCraft| app.tray.menu().collections.first().map(|entry| entry.mark);
+        assert_eq!(mark(&screen.app), Some(Mark::Off));
+        assert!(!screen.app.tray.menu().deactivate_all, "nothing is on yet");
+
+        screen.app.tray.icon_picks(Pick::Collection(id));
+        screen.wait(|app| mark(&*app) == Some(Mark::On) && !app.views.library.tray_watching());
+        assert!(screen.app.tray.menu().deactivate_all);
+
+        screen.app.tray.icon_picks(Pick::DeactivateAll);
+        screen.wait(|app| mark(&*app) == Some(Mark::Off) && !app.views.library.tray_watching());
+        assert!(!screen.app.tray.menu().deactivate_all);
+        assert_eq!(PLACE.get(), Place::InTray, "nothing had to be asked or said");
+    }
+
+    #[test]
+    fn a_pick_that_needs_a_question_shows_the_window() {
+        let fonts: Vec<Vec<u8>> = (0..=ASK_ABOVE).map(|at| renamed(HACK_REGULAR, "Hack", &format!("H{at:03}"))).collect();
+        let (mut screen, id) = hidden_with_a_collection("tray-ask", &fonts);
+        screen.app.tray.icon_picks(Pick::Collection(id));
+        screen.frames(3);
+        assert_eq!(PLACE.get(), Place::Shown);
+        assert!(!screen.app.tray.menu().deactivate_all, "nothing is turned on before the answer");
     }
 
     /// As macOS asks when the user logs out.

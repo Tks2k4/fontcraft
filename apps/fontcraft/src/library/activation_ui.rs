@@ -50,6 +50,11 @@ pub struct State {
 }
 
 impl State {
+    /// Whether `state` holds a decision the user hasn't answered.
+    pub(super) fn asks(&self, state: &ActivationState) -> bool {
+        state.decision.as_ref().is_some_and(|decision| self.answered != Some(decision.id))
+    }
+
     /// Whether active fonts are missing from the library, as the notices last read it.
     pub(super) fn has_missing(&self) -> bool {
         self.summary.missing > 0

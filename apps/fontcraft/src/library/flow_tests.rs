@@ -7846,7 +7846,7 @@ fn a_hidden_copy_s_path_and_a_copy_s_file_name_without_a_space_wrap_inside_the_n
 }
 
 /// `font` with every `from` of its Windows names replaced by `to`, which is as long.
-fn renamed(font: &[u8], from: &str, to: &str) -> Vec<u8> {
+pub(crate) fn renamed(font: &[u8], from: &str, to: &str) -> Vec<u8> {
     let wide = |text: &str| text.encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<u8>>();
     let (from, to) = (wide(from), wide(to));
     assert_eq!(from.len(), to.len(), "the name keeps its length");
