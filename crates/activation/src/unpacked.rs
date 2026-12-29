@@ -1,8 +1,8 @@
 //! Web fonts (WOFF, WOFF2) in activation. The system can't register a web font, so the plain font
-//! it holds is written to the activation folder's [`FOLDER`], in a folder named by the web font's
-//! sha256, and that file is registered in its place. The ledger names the web font, its sha256
-//! and the artifact made for the plain font, so the identity checks read the user's file, and the
-//! plain font goes when no ledger entry's artifact names it any more.
+//! it holds is written to the activation folder's [`FOLDER`], in a folder of its own named by a
+//! hash of the web font's sha256 and name, and that file is registered in its place. The ledger
+//! names the web font, its sha256 and the artifact made for the plain font, so the identity checks
+//! read the user's file, and the plain font goes when no ledger entry's artifact names it any more.
 
 use std::path::{Path, PathBuf};
 
@@ -27,7 +27,10 @@ pub(crate) fn os_job(dir: &Path, job: &FileJob) -> Result<FileJob, OsError> {
     }
     let font = unpack(data).map_err(|e| OsError::Damaged(e.to_string()))?;
     let stem = job.path.file_stem().map_or_else(|| "font".into(), |s| s.to_string_lossy());
-    let path = dir.join(FOLDER).join(&job.sha256).join(format!("{stem}.{}", plain_extension(&font)));
+    // Names that differ only in case get different folders: on a disk that ignores case they would
+    // be one file in one folder, which discarding the old name would delete.
+    let folder = sha256_bytes(format!("{}/{stem}", job.sha256).as_bytes());
+    let path = dir.join(FOLDER).join(folder).join(format!("{stem}.{}", plain_extension(&font)));
     if std::fs::read(&path).ok().as_deref() != Some(font.as_slice()) {
         let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| craft::atomic::atomic_write(&path, &font));
         written.map_err(|e| OsError::Failed(format!("the unpacked font can't be written: {e}")))?;
@@ -46,7 +49,7 @@ pub(crate) fn discard(dir: &Path, file: &Path, ledger: &Ledger) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => log::warn!("{}: the unpacked font can't be removed: {e}", file.display()),
     }
-    // Its sha256's folder, once empty.
+    // Its own folder, once empty.
     if let Some(parent) = file.parent().filter(|p| *p != folder) {
         let _ = std::fs::remove_dir(parent);
     }
