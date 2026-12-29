@@ -9,7 +9,7 @@ use craft::i18n::Format;
 use craft::theme::variant::Tone;
 use craft::ui::buttons::Button;
 use craft::ui::choice::Segmented;
-use craft::ui::contract::{Bind, Entry, Politeness, Scroll, Show as _, ShowContainer as _, announce};
+use craft::ui::contract::{Bind, Entry, Gap, Politeness, Show as _, ShowContainer as _, announce};
 use craft::ui::dialog::{
     Dialog, DialogHost, DialogId, DialogResult, DialogStack, PromptAnswer, PromptChoice, StackDialog, StandardPrompt, dialog_id,
 };
@@ -27,6 +27,7 @@ use craft_font_library::{FaceId, FamilyKey};
 use super::commands::{LibraryCommand, Reach};
 use super::sources::Sources;
 use super::{Library, Place};
+use crate::scrolls;
 use crate::words::LibraryWords;
 
 /// The key of the decision dialog in the window's dialog stack.
@@ -274,6 +275,9 @@ pub(super) fn notices(ui: &mut Ui, library: &mut Library, words: &LibraryWords) 
     } else if let Some(why) = library.activation.refused(words) {
         Notice::new(Tone::Warn, why).layout(NoticeLayout::Bar).show(ui);
     }
+    if let Some(folder) = library.activation.elsewhere() {
+        Notice::new(Tone::Warn, words.act_old_record.fill(&[("folder", &folder.display().to_string())])).layout(NoticeLayout::Bar).show(ui);
+    }
     if let Some(error) = &state.error {
         Notice::new(Tone::Bad, words.act_error.fill(&[("error", error)])).layout(NoticeLayout::Bar).show(ui);
     }
@@ -455,7 +459,7 @@ impl DecisionDialog {
     }
 
     fn body(&mut self, ui: &mut Ui, words: &LibraryWords) {
-        Stack::new().fill().scroll(Scroll::vertical()).show(ui, |ui, _| {
+        scrolls::nested(ui, Stack::new().fill(), Gap::Row, |ui| {
             Text::new(words.act_decision_note.clone()).show(ui);
             let mut apply: Option<(usize, Answer)> = None;
             let rows = self.findings.len();

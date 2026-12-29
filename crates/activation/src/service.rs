@@ -21,7 +21,7 @@ use craft_font_library::{
 
 use crate::backend::{FileJob, OsError, OsFonts};
 use crate::conflicts::{Answer, Clash, Conflict, Conflicts, Finding, InstalledIndex, Places, choice, classify, generic_choice, version};
-use crate::journal::{Applied, Batch, Journal, JournalError, NewFile, ReadOnly, sha256_bytes, sha256_file};
+use crate::journal::{Applied, Batch, Journal, JournalError, NewFile, Progress, ReadOnly, sha256_bytes, sha256_file};
 use crate::ledger::{FileState, Ledger, LedgerFile};
 
 /// How long dropping the service waits for the worker; a worker stuck on an unresponsive drive is
@@ -322,6 +322,49 @@ struct Queue {
     unread: bool,
     /// [`Journal::changes`] as the last scan of the installed fonts that ended began.
     scanned: u64,
+    /// The system's programs are being told that the fonts changed, on a thread of its own.
+    telling: bool,
+    /// They are to be told, once more if they are being told: the fonts changed since.
+    untold: bool,
+}
+
+/// The notice to the system's programs that the fonts changed, on a thread of its own: it waits on
+/// every window that is slow to answer, and no request waits for it. Dropping it before it is done
+/// ends the notice for those that wait for it, however the thread ends.
+struct Notice {
+    shared: Arc<Shared>,
+    done: bool,
+}
+
+impl Notice {
+    /// Tells the programs until nothing changed since they were last told.
+    fn run(mut self, os: &dyn OsFonts) {
+        while self.due() {
+            os.refresh();
+        }
+    }
+
+    /// Whether the programs are to be told; ends the notice when not.
+    fn due(&mut self) -> bool {
+        let mut queue = lock(&self.shared.queue);
+        if !std::mem::take(&mut queue.untold) {
+            // Under the same lock, so a change made from here on starts a notice of its own.
+            queue.telling = false;
+            self.done = true;
+            self.shared.signal.notify_all();
+        }
+        queue.telling
+    }
+}
+
+impl Drop for Notice {
+    fn drop(&mut self) {
+        if !self.done {
+            log::warn!("telling the system's programs that the fonts changed failed");
+            lock(&self.shared.queue).telling = false;
+            self.shared.signal.notify_all();
+        }
+    }
 }
 
 /// A scan of the installed fonts on a thread of its own. Dropping it ends the scan for those that
@@ -360,6 +403,8 @@ struct Shared {
     /// Signals a new request, the end of one, and stop.
     signal: Condvar,
     state: Mutex<Arc<ActivationState>>,
+    /// How far the system calls of the request being handled have come.
+    progress: Mutex<Option<Progress>>,
     /// What deactivating every face on stop did: how many files were unregistered, or why not.
     stopped: Mutex<Option<Result<usize, String>>>,
 }
@@ -390,9 +435,12 @@ impl ActivationService {
                 rescanning: false,
                 unread: false,
                 scanned: 0,
+                telling: false,
+                untold: false,
             }),
             signal: Condvar::new(),
             state: Mutex::new(Arc::new(ActivationState::default())),
+            progress: Mutex::new(None),
             stopped: Mutex::new(None),
         });
         let worker_shared = Arc::clone(&shared);
@@ -450,6 +498,12 @@ impl ActivationService {
         Arc::clone(&lock(&self.shared.state))
     }
 
+    /// How far the system calls of the request being handled have come; `None` when there are
+    /// none under way. The state shows the result once it is `None` again.
+    pub fn progress(&self) -> Option<Progress> {
+        *lock(&self.shared.progress)
+    }
+
     /// Reads [`ActivationService::state`] from another thread.
     pub fn state_reader(&self) -> impl Fn() -> Arc<ActivationState> + Send + Sync + use<> {
         let shared = Arc::clone(&self.shared);
@@ -462,12 +516,20 @@ impl ActivationService {
         self.thread.as_ref().is_some_and(|thread| !thread.is_finished())
     }
 
+    /// Whether the worker has something to do, which stopping it would drop or cut short: a request
+    /// that waits or is being handled, and, while it runs, a pass of its own that reads the
+    /// installed fonts or follows another instance's changes, which is short.
+    pub fn working(&self) -> bool {
+        let queue = lock(&self.shared.queue);
+        self.is_running() && (queue.busy || !queue.requests.is_empty())
+    }
+
     /// Waits until every queued request is handled and no scan of the installed fonts runs or waits
-    /// to be read, at most `timeout`; returns whether it was.
+    /// to be read, and the system's programs are told, at most `timeout`; returns whether it was.
     pub fn wait_idle(&self, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
         let mut queue = lock(&self.shared.queue);
-        while queue.busy || queue.rescanning || queue.unread || !queue.requests.is_empty() {
+        while queue.busy || queue.rescanning || queue.unread || queue.telling || !queue.requests.is_empty() {
             let Some(left) = deadline.checked_duration_since(Instant::now()) else { return false };
             queue = match self.shared.signal.wait_timeout(queue, left) {
                 Ok((queue, _)) => queue,
@@ -641,6 +703,23 @@ fn push(queue: &mut VecDeque<Request>, mut request: Request) {
     }
 }
 
+/// Whether the requests waiting in `queue` deactivate every one of `asked`, the faces being
+/// activated: the activation is given up then, as nothing of it would stay.
+fn given_up(queue: &VecDeque<Request>, asked: &HashSet<FaceId>) -> bool {
+    if asked.is_empty() {
+        return false;
+    }
+    let mut off: HashSet<FaceId> = HashSet::new();
+    for request in queue {
+        match request {
+            Request::DeactivateAll => return true,
+            Request::Deactivate(faces) => off.extend(faces),
+            _ => {}
+        }
+    }
+    asked.is_subset(&off)
+}
+
 /// The faces the activations waiting at the end of `queue` ask for from a file they name.
 fn waiting_by_file(queue: &VecDeque<Request>) -> HashSet<FaceId> {
     let mut named = HashSet::new();
@@ -716,7 +795,7 @@ struct Sorted {
 struct Worker {
     shared: Arc<Shared>,
     wake: Wake,
-    os: Box<dyn OsFonts>,
+    os: Arc<dyn OsFonts>,
     journal: Journal,
     catalog: Arc<Catalog>,
     index: InstalledIndex,
@@ -752,6 +831,8 @@ struct Worker {
     refused_changes: HashMap<FaceId, FileKey>,
     /// The version strings of the open decision.
     versions: HashMap<(PathBuf, FaceId), String>,
+    /// The faces of the activation being handled, while it can still be given up ([`given_up`]).
+    asked: HashSet<FaceId>,
     /// The files of the last [`Request::Leaving`].
     leaving: HashSet<PathBuf>,
 }
@@ -762,7 +843,7 @@ impl Worker {
         Worker {
             shared,
             wake,
-            os,
+            os: Arc::from(os),
             journal: Journal::open(dir),
             catalog: Arc::new(catalog),
             index: InstalledIndex::new(places),
@@ -785,6 +866,7 @@ impl Worker {
             file_gone: HashSet::new(),
             refused_changes: HashMap::new(),
             versions: HashMap::new(),
+            asked: HashSet::new(),
             leaving: HashSet::new(),
         }
     }
@@ -845,6 +927,7 @@ impl Worker {
                         let result = self.deactivate_on_stop();
                         *lock(&self.shared.stopped) = Some(result);
                     }
+                    self.wait_for_notice();
                     return;
                 }
                 Next::Follow => {
@@ -940,8 +1023,8 @@ impl Worker {
             Request::CheckInstalled => self.check_installed(),
             Request::Leaving(files) => self.leaving = files.into_iter().collect(),
             _ if !self.writable() => log::info!("activation is refused: {:?}", self.refused),
-            Request::Activate(faces) => self.not_found = self.activate(faces.into_iter().map(|face| (face, None)).collect(), Vec::new()),
-            Request::ActivateFrom(asks) => self.not_found = self.activate(asks, Vec::new()),
+            Request::Activate(faces) => self.activate_asked(faces.into_iter().map(|face| (face, None)).collect()),
+            Request::ActivateFrom(asks) => self.activate_asked(asks),
             Request::Deactivate(faces) => {
                 self.not_found.retain(|f| !faces.contains(f));
                 self.file_gone.retain(|f| !faces.contains(f));
@@ -987,10 +1070,23 @@ impl Worker {
         }
     }
 
+    /// Activates the faces the user asked for, unless they are deactivated again before the system is
+    /// changed ([`given_up`]).
+    fn activate_asked(&mut self, asks: Vec<(FaceId, Option<PathBuf>)>) {
+        self.asked = asks.iter().map(|(face, _)| *face).collect();
+        self.not_found = self.activate(asks, Vec::new());
+        self.asked.clear();
+    }
+
+    /// Whether the activation being handled is to be given up ([`given_up`]).
+    fn gives_up(&self) -> bool {
+        given_up(&lock(&self.shared.queue).requests, &self.asked)
+    }
+
     /// Activates the faces of `asks`, each from the file it names or, without one, from its first
     /// usable copy, and registers `extra` (files read again) for their wanted faces. Returns the
-    /// faces asked for that aren't in the library. Nothing is done when every face is to be
-    /// deactivated while a scan of the installed fonts runs ([`Worker::wait_for_scan`]).
+    /// faces asked for that aren't in the library. Nothing is done when it is given up while a scan of
+    /// the installed fonts runs ([`Worker::wait_for_scan`]) or while the files are read.
     fn activate(&mut self, asks: Vec<(FaceId, Option<PathBuf>)>, extra: Vec<Candidate>) -> Vec<FaceId> {
         if !self.check_installed_now() {
             return Vec::new();
@@ -1103,6 +1199,11 @@ impl Worker {
         let mut damaged = Vec::new();
         let mut sound = Vec::new();
         for mut c in candidates {
+            // Reading a file takes long on a slow drive. A decision whose files changed above has to
+            // be brought up to date below.
+            if !unasked && self.gives_up() {
+                return Vec::new();
+            }
             match integrity(self.journal.ledger(), &mut c, &mut checked) {
                 Ok(Check::Damaged(issues)) => {
                     self.refuse(&c, &FaceState::Blocked(Blocked::Damaged(issues.clone())), &mut unwant);
@@ -1121,6 +1222,11 @@ impl Worker {
             log::warn!("integrity results could not be kept: {e}");
         }
 
+        if !unasked && self.gives_up() {
+            return Vec::new();
+        }
+        // From here on the files that wait for an answer change too, so the request is finished.
+        self.asked.clear();
         let mut sorted = Sorted::default();
         if !sound.is_empty() || unasked {
             sound.extend(std::mem::take(&mut self.held).into_iter().filter(|c| !c.wanted.is_empty()));
@@ -1611,7 +1717,11 @@ impl Worker {
                 Some(_) => {}
             }
         }
-        if !registered || (thorough && !self.os.is_registered(&f.artifact)) {
+        // A registration that names a file which is not there (an unpacked web font in a folder
+        // that was moved or removed) loads nothing, whatever the system lists. A file that can't be
+        // checked is taken as there.
+        let file_gone = || matches!(f.artifact.file().try_exists(), Ok(false));
+        if !registered || (thorough && !(self.os.is_registered(&f.artifact) && !file_gone())) {
             return entry().map_or(Fate::Gone, |e| Fate::Lost(new_file(&e, f.sha256.clone())));
         }
         if stamp == f.stamp { Fate::Keep } else { Fate::Restamp(stamp) }
@@ -1640,15 +1750,19 @@ impl Worker {
     }
 
     /// Finds the library faces that are installed now, for activation, which checks against them:
-    /// waits for a scan under way, and scans again here when the last one no longer holds. Returns
-    /// `false`, with nothing done, when every face is to be deactivated before the scan under way
-    /// ends ([`Worker::wait_for_scan`]).
+    /// waits for a scan under way, and for a new one when the last one no longer holds. Returns
+    /// `false`, with nothing done, when the wait is given up ([`Worker::wait_for_scan`]).
     fn check_installed_now(&mut self) -> bool {
         if !self.wait_for_scan() {
             return false;
         }
         if !self.scan_holds() || self.catalog.installed_fonts_changed() {
-            self.scan();
+            self.rescan_in_background();
+            if !self.wait_for_scan() {
+                return false;
+            }
+            // It is read right here.
+            lock(&self.shared.queue).unread = false;
         }
         self.read_installed();
         true
@@ -1703,13 +1817,14 @@ impl Worker {
         !queue.rescanning && queue.scanned == self.journal.changes()
     }
 
-    /// Waits until no scan runs. Returns `false` when every face is to be deactivated first, as the
+    /// Waits until no scan runs. Returns `false` when what waits for it is given up first: the
+    /// activation's faces are deactivated again ([`given_up`]), or every face is, as the
     /// app quits: a scan can hang on a drive or a font service that doesn't answer. A worker that is
     /// only to stop finishes its request; [`STOP_WAIT`] limits how long the app waits for that.
     fn wait_for_scan(&self) -> bool {
         let mut queue = lock(&self.shared.queue);
         while queue.rescanning {
-            if queue.deactivate_on_stop {
+            if queue.deactivate_on_stop || given_up(&queue.requests, &self.asked) {
                 return false;
             }
             queue = self.shared.signal.wait(queue).unwrap_or_else(PoisonError::into_inner);
@@ -1745,9 +1860,36 @@ impl Worker {
     }
 
     /// Tells the system's programs that the fonts changed, once a batch changed them: after the
-    /// new state is published, as the notice waits on every window that is slow to answer.
+    /// new state is published, and on a thread of its own ([`Notice`]).
     fn refresh_system(&mut self) {
-        tell_programs(&mut self.journal, &*self.os);
+        if !self.journal.take_notice_due() {
+            return;
+        }
+        {
+            let mut queue = lock(&self.shared.queue);
+            queue.untold = true;
+            if queue.telling {
+                return;
+            }
+            queue.telling = true;
+        }
+        let notice = Notice { shared: Arc::clone(&self.shared), done: false };
+        let os = Arc::clone(&self.os);
+        // Without a thread the notice was dropped, which ended it.
+        if let Err(e) = std::thread::Builder::new().name("activation-notice".into()).spawn(move || notice.run(&*os)) {
+            log::warn!("the system's programs are told by the worker: no thread for it ({e})");
+            lock(&self.shared.queue).untold = false;
+            self.os.refresh();
+        }
+    }
+
+    /// Waits until the system's programs are told, before the worker stops: the notice would end
+    /// with the app.
+    fn wait_for_notice(&self) {
+        let mut queue = lock(&self.shared.queue);
+        while queue.telling {
+            queue = self.shared.signal.wait(queue).unwrap_or_else(PoisonError::into_inner);
+        }
     }
 
     fn offline(&self, path: &Path) -> bool {
@@ -1970,7 +2112,12 @@ impl Worker {
         if batch.want.is_empty() && batch.unwant.is_empty() && batch.unregister.is_empty() && batch.register.is_empty() {
             return;
         }
-        match self.journal.apply(&*self.os, batch) {
+        let (shared, wake) = (&self.shared, &self.wake);
+        let mut report = |progress| {
+            *lock(&shared.progress) = Some(progress);
+            wake();
+        };
+        match self.journal.apply_reporting(&*self.os, batch, &mut report) {
             Ok(applied) => self.outcome(applied, wanted_by, known),
             Err(JournalError::ReadOnly(why)) => self.refused = Some(Refused::ReadOnly(why)),
             Err(e) => {
@@ -2041,6 +2188,7 @@ impl Worker {
             read: true,
             leaving: self.leaving.clone(),
         });
+        *lock(&self.shared.progress) = None;
         drop(queue);
         (self.wake)();
     }
@@ -2319,7 +2467,7 @@ fn integrity(ledger: &Ledger, c: &mut Candidate, checked: &mut Vec<(String, Chec
     if let Some(check) = &c.entry.check {
         return Ok(check.clone());
     }
-    let data = std::fs::read(&c.entry.key.path).map_err(|e| format!("the file can't be read: {e}"))?;
+    let data = craft_font_library::read_font_file(&c.entry.key.path).map_err(|e| format!("the file can't be read: {e}"))?;
     let sha256 = sha256_bytes(&data);
     let web = WebFont::of(&data).is_some();
     let cached = ledger.check(&sha256).or_else(|| checked.iter().find(|(s, _)| *s == sha256).map(|(_, check)| check)).cloned();
