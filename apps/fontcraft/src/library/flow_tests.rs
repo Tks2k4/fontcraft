@@ -267,7 +267,12 @@ fn a_family_added_to_a_new_collection_is_all_its_view_lists() {
 
     // Picking the collection in the sidebar lists Hack alone.
     let name = shared.borrow().as_ref().and_then(|l| l.marks.data().collections.first().map(|c| c.name.clone())).expect("named");
-    let row = fx.by_label(&name).expect("the collection is in the sidebar");
+    let row = {
+        let tree = fx.tree();
+        // The button that makes the next collection has the name a new collection is given.
+        let row = tree.keys().into_iter().find(|&key| tree.name_of(key) == Some(name.as_str()) && tree.role_of(key) != Some(Role::BUTTON));
+        row.and_then(|key| fx.target(key)).expect("the collection is in the sidebar")
+    };
     fx.click(&row).settle();
     let mut held = shared.borrow_mut();
     let library = held.as_mut().expect("open");
@@ -7352,7 +7357,15 @@ fn an_empty_section_s_row_names_its_command_and_a_click_runs_it_and_the_row_goes
         assert!(sidebar_row(&fx, name).is_some(), "the empty section offers {name}: {:?}", seen(&fx));
     }
     assert!(!seen(&fx).iter().any(|text| text.starts_with("Add ›")), "no row explains where the command is: {:?}", seen(&fx));
-    assert!(sidebar_row(&fx, "Add Folder").is_none(), "a library with a folder offers no Add Folder row");
+    let (add, _) = sidebar_row(&fx, "Add Folder").expect("the title of Folders has the button");
+    assert_eq!(fx.tree().role_of(add.node), Some(Role::BUTTON), "a library with a folder offers no Add Folder row");
+    let tree = fx.tree();
+    let rows: Vec<_> = tree
+        .keys()
+        .into_iter()
+        .filter(|&key| tree.name_of(key).is_some_and(|name| name.starts_with("Add Folder")) && tree.role_of(key) != Some(Role::BUTTON))
+        .collect();
+    assert!(rows.is_empty(), "a library with a folder offers no Add Folder row: {:?}", seen(&fx));
 
     let (row, _) = sidebar_row(&fx, "New Collection").expect("the row is shown");
     let at = row.rect.center();
@@ -7512,6 +7525,85 @@ fn only_a_completed_plain_click_enter_space_or_an_assistive_click_runs_an_empty_
         // The next press is no part of a double click with this one's.
         fx.advance(2.0 * MULTI_CLICK_TIME).settle();
     }
+}
+
+/// The button named `start…` in a section's title in the sidebar.
+fn title_button(fx: &Fixture, start: &str) -> Option<craft::ui::testing::Target> {
+    let tree = fx.tree();
+    let key = tree
+        .keys()
+        .into_iter()
+        .find(|&key| tree.role_of(key) == Some(Role::BUTTON) && tree.name_of(key).is_some_and(|name| name.starts_with(start)))?;
+    fx.target(key)
+}
+
+#[test]
+fn a_section_with_an_item_adds_the_next_one_from_its_title_and_an_empty_one_from_its_row() {
+    let (fonts, ledger, data) = (temp_folder("title-add"), temp_folder("title-add-ledger"), temp_folder("title-add-data"));
+    let (mut fx, shared) = open_library(&fonts, &ledger, &Arc::new(Fake::default()));
+    fx.settle();
+    let made = |shared: &Shared| {
+        let held = shared.borrow();
+        let data = held.as_ref().expect("open").marks.data();
+        (data.collections.len(), data.tags.len())
+    };
+    assert!(title_button(&fx, "Add Folder").is_some(), "the library has a folder: {:?}", seen(&fx));
+    for name in ["New Collection", "New Tag"] {
+        assert!(title_button(&fx, name).is_none() && sidebar_row(&fx, name).is_some(), "{name} is the empty section's row");
+    }
+
+    shared.borrow_mut().as_mut().expect("open").marks.create_collection("Posters", 0).expect("the collection is made");
+    fx.settle();
+    assert!(title_button(&fx, "New Tag").is_none(), "Tags is still empty");
+    let add = title_button(&fx, "New Collection").expect("the title of Collections has the button");
+    let (posters, _) = sidebar_row(&fx, "Posters").expect("the collection is listed");
+    assert!(add.rect.bottom() <= posters.rect.top(), "the button is in the title, over the collections");
+    // A double click makes one.
+    fx.click(&add);
+    fx.click(&add).settle();
+    assert_eq!(made(&shared), (2, 0), "a click makes a collection");
+    fx.key(Key::Escape, Modifiers::NONE).settle();
+    fx.advance(2.0 * MULTI_CLICK_TIME).settle();
+
+    // A closed empty section hides its row, so its title has the button.
+    let tags = sidebar::Row::Head(sidebar::Head::Tags);
+    shared.borrow_mut().as_mut().expect("open").sidebar.open.set(&tags, false);
+    fx.settle();
+    assert!(title_button(&fx, "New Tag").is_some(), "a closed empty section has the button: {:?}", seen(&fx));
+    shared.borrow_mut().as_mut().expect("open").sidebar.open.set(&tags, true);
+    fx.settle();
+    assert!(title_button(&fx, "New Tag").is_none(), "an open empty section has its row only");
+
+    // In a closed section, which opens to show it.
+    let (before, _) = made(&shared);
+    let title = sidebar::Row::Head(sidebar::Head::Collections);
+    shared.borrow_mut().as_mut().expect("open").sidebar.open.set(&title, false);
+    fx.settle();
+    assert!(sidebar_row(&fx, "Posters").is_none(), "the section is closed");
+    let add = title_button(&fx, "New Collection").expect("a closed section keeps the button");
+    fx.click(&add).settle();
+    assert_eq!(made(&shared), (before + 1, 0), "and it makes a collection");
+    assert!(sidebar_row(&fx, "Posters").is_some(), "the section is open again");
+    fx.key(Key::Escape, Modifiers::NONE).settle();
+
+    // A folder added while Folders is closed opens it.
+    let folders = sidebar::Row::Head(sidebar::Head::Folders);
+    let other = temp_folder("title-add-other");
+    shared.borrow_mut().as_mut().expect("open").sidebar.open.set(&folders, false);
+    shared.borrow_mut().as_mut().expect("open").add_folders(vec![other.0.clone()]);
+    assert!(shared.borrow().as_ref().expect("open").sidebar.open.is_open(&folders), "the section shows the new folder");
+
+    // Read only, the button is off.
+    let damaged =
+        "schema_version = 1\nfavourites = [\"not a face id\"]\n\n[[tags]]\nid = \"00000000-0000-4000-8000-000000000001\"\nname = \"Kept\"\n";
+    std::fs::write(data.0.join("config.toml"), damaged).expect("a damaged file is written");
+    shared.borrow_mut().as_mut().expect("open").marks = MarksStore::open(&data.0);
+    fx.settle();
+    let add = title_button(&fx, "New Tag").expect("a tag is still listed");
+    assert!(fx.tree().is_disabled_key(add.node), "nothing can be added");
+    let said = tips_at(&mut fx, add.center());
+    let why = LibraryWords::default().marks_read_only;
+    assert!(said.iter().any(|text| text.contains(why.as_str())), "and the button says why: {said:?}");
 }
 
 #[test]
