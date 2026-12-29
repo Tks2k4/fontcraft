@@ -32,7 +32,7 @@ use craft::ui::tabs::{Tab, TabKind, TabStrip};
 use craft::ui::text::SelectableText;
 use craft_font_activation::FaceState;
 use craft_font_library::traits::script_codes;
-use craft_font_library::{Check, FaceFlags, FaceRecord, Family, FamilyActivity, FamilyKey, FileEntry, Snapshot, View};
+use craft_font_library::{Check, FaceFlags, FaceRecord, Family, FamilyActivity, FamilyKey, FileEntry, Issue, Snapshot, View};
 
 use super::activation::{Change, Target};
 use super::also_in::AlsoIn;
@@ -842,6 +842,9 @@ fn info(ui: &mut Ui, library: &mut Library, snapshot: &Snapshot, family: &Family
             }
         }
         let findings = match &file.check {
+            Some(Check::Ok | Check::Warn(_)) if scanned.flags.contains(FaceFlags::FILE_NAMED) => Some(words.fact_no_name.as_str().to_owned()),
+            // Only a web font has this as a warning. It is about the file, so it can be of another face.
+            Some(Check::Warn(issues)) if issues.iter().any(Issue::in_names) => Some(words.fact_names_missing.as_str().to_owned()),
             Some(Check::Ok | Check::Warn(_)) => Some(words.fact_no_findings.as_str().to_owned()),
             Some(Check::Damaged(issues)) => {
                 Some(issues.iter().map(|issue| styles::issue_text(issue, words)).collect::<Vec<_>>().join(words.outcome_join.as_str()))

@@ -3165,6 +3165,37 @@ fn a_woff2_file_in_a_library_folder_lists_its_family_draws_its_sample_and_names_
     assert!(on_screen(&fx, "WOFF2"), "the Info tab names the format: {:?}", seen(&fx));
 }
 
+#[test]
+fn a_woff2_file_without_names_is_activated_under_its_file_name_and_info_says_so() {
+    let (fonts, ledger) = (temp_folder("woff2-unnamed"), temp_folder("woff2-unnamed-ledger"));
+    let mut plain = include_bytes!("testdata/SliderTest-Variable.ttf").to_vec();
+    let tables = usize::from(u16::from_be_bytes([plain[4], plain[5]]));
+    let name = (0..tables).map(|i| 12 + 16 * i).find(|&at| plain[at..at + 4] == *b"name").expect("the font has names");
+    plain[name + 3] = b'~';
+    let packed = craft::font_subset::encode_woff2(&plain, craft::font_subset::Quality::OnDemand).expect("the font is packed");
+    std::fs::write(fonts.0.join("From File.woff2"), packed).expect("a font is written");
+    let fake = Arc::new(Fake::default());
+    let (mut fx, shared) = open_library(&fonts, &ledger, &fake);
+    {
+        let mut held = shared.borrow_mut();
+        let library = held.as_mut().expect("open");
+        let unnamed = family(library, "From File");
+        library.change_activation(&Target::Families(vec![unnamed.clone()]), super::activation::Change::Activate);
+        assert!(library.activation.wait_idle(READ_WAIT), "the worker handles the request");
+        library.selection = Selection::single(unnamed);
+        library.settings.lock().update(|prefs| prefs.details.tab = DetailsTab::Info);
+    }
+    let registered: Vec<_> = fake.registered().into_iter().collect();
+    assert_eq!(registered.len(), 1, "{registered:?}");
+    let copy = std::fs::read(registered[0].file()).expect("the plain font is written");
+    assert!(!craft_font_library::check(&copy).is_damaged(), "{:?}", craft_font_library::check(&copy));
+    assert_eq!(craft_font_library::read_file(registered[0].file()).expect("it is read").faces[0].family, "From File");
+
+    let says = |fx: &Fixture| seen(fx).iter().any(|text| text.starts_with("The font has no family name inside."));
+    settle_until(&mut fx, says);
+    assert!(says(&fx), "{:?}", seen(&fx));
+}
+
 /// Whether `library` has the face of the family `name` registered from the file at `path`.
 fn active_from(library: &Library, name: &str, path: &std::path::Path) -> bool {
     let key = family(library, name);

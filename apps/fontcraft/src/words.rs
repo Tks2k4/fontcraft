@@ -273,6 +273,8 @@ craft::ui::words! {
         act_activate: "fontLibrary.actActivate" = "Activate";
         act_in_library: template "fontLibrary.actInLibrary" = "In your library: {detail}";
         act_on_system: template "fontLibrary.actOnSystem" = "Already on this system: {detail}";
+        /// For a font called as one of the names for a kind of font, such as "serif" or "monospace".
+        act_generic_name: template "fontLibrary.actGenericName" = "Programs ask for {name} to get this system's default font of that kind. This font could take its place.";
         act_active_ours: template "fontLibrary.actActiveOurs" = "Active from your library: {detail}";
         act_origin_os: "fontLibrary.actOriginOs" = "shipped with the system";
         act_origin_store: "fontLibrary.actOriginStore" = "font store";
@@ -365,6 +367,10 @@ craft::ui::words! {
         fact_checks: "fontLibrary.factChecks" = "Integrity";
         fact_technical_notes: "fontLibrary.factTechnicalNotes" = "Technical notes";
         fact_no_findings: "fontLibrary.factNoFindings" = "No problems found";
+        /// In place of "No problems found" for a font without a family name in a web font file (WOFF,
+        /// WOFF2), and for the other fonts of a web font file in which one lacks a name programs need.
+        fact_no_name: "fontLibrary.factNoName" = "The font has no family name inside. It is activated under its file name.";
+        fact_names_missing: "fontLibrary.factNamesMissing" = "A font in this file lacks a valid name for programs to find it by. It gets one when it is activated.";
         // Rows and cards.
         badge_inactive: "fontLibrary.badgeInactive" = "Inactive";
         empty_collection_title: "fontLibrary.emptyCollectionTitle" = "No fonts in this collection yet";

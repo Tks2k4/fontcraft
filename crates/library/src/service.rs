@@ -14,6 +14,8 @@
 //! out, and changes only when the library's own files do.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::fs::File;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -324,6 +326,8 @@ struct Worker {
     unavailable: HashSet<PathBuf>,
     /// Files read lately, and when: polls look at them again until they stop changing.
     settling: HashMap<PathBuf, Instant>,
+    /// Outdated files that couldn't be read, each logged once.
+    unread: HashSet<PathBuf>,
     /// Library files read but not yet analyzed, in the order read.
     to_analyze: VecDeque<PathBuf>,
     /// The same for installed files: analyzed once the library's are.
@@ -362,6 +366,7 @@ impl Worker {
             folders: HashMap::new(),
             unavailable: HashSet::new(),
             settling: HashMap::new(),
+            unread: HashSet::new(),
             to_analyze: VecDeque::new(),
             to_analyze_installed: VecDeque::new(),
             published_at: Instant::now(),
@@ -744,6 +749,16 @@ impl Worker {
             if self.stopping() {
                 return;
             }
+            // The entry was marked outdated, and its file didn't change: while that can't be opened,
+            // or its first byte can't be read, the entry stays, and the next look at the file tries
+            // again.
+            let marked = |entry: &Arc<FileEntry>| Stamp::at(path).is_some_and(|now| now.outdated() == entry.key.stamp);
+            if self.files.get(path).is_some_and(marked) && !readable(path) {
+                if self.unread.insert(path.clone()) {
+                    log::warn!("{}: can't be read now; keeping its fonts as last read", path.display());
+                }
+                continue;
+            }
             match scan::read_file(path) {
                 Some(entry) => {
                     if !entry.analyzed {
@@ -930,6 +945,14 @@ impl Worker {
                 self.save_at = Some(Instant::now() + SAVE_RETRY);
             }
         }
+    }
+}
+
+/// Whether the file at `path` can be opened now and its first byte read, or is empty or gone.
+fn readable(path: &Path) -> bool {
+    match File::open(path).and_then(|mut file| file.read(&mut [0])) {
+        Ok(_) => true,
+        Err(e) => e.kind() == ErrorKind::NotFound,
     }
 }
 
