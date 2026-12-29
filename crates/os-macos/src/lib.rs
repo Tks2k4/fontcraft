@@ -68,14 +68,17 @@ pub fn unregister_session(path: &Path) -> Result<(), Error> {
         Err(Some(e)) if core_text_code(&e) == Some(CTFontManagerError::NotRegistered) => Ok(()),
         // CoreText may report another error, such as a missing file, for a registration that is
         // already gone.
-        Err(_) if scope(&url) != CTFontManagerScope::Session => Ok(()),
+        Err(_) if !session_registered(path) => Ok(()),
         Err(e) => Err(refusal(e.as_deref())),
     }
 }
 
-/// Whether the font file at `path` is registered for the login session.
+/// Whether the font file at `path` is registered for the login session. CoreText registers a file
+/// under its name on disk and compares names exactly here, so a `path` that spells a folder in
+/// another case, as a case-insensitive volume allows, is also looked up as the disk spells it.
 pub fn session_registered(path: &Path) -> bool {
-    url(path).is_ok_and(|u| scope(&u) == CTFontManagerScope::Session)
+    let registered = |path: &Path| url(path).is_ok_and(|u| scope(&u) == CTFontManagerScope::Session);
+    registered(path) || path.canonicalize().is_ok_and(|real| registered(&real))
 }
 
 /// Moves the file at `path` to the Trash with the file manager: where it is in the Trash.
