@@ -316,8 +316,9 @@ impl Tray {
     /// Goes on with a quit: once the app's other windows are gone, one of which could refuse it, the
     /// main window is asked to close, and that close ends the app. The other windows go in a pass, and in
     /// one is text typed in the main window taken, which its close waits for. So every frame until then
-    /// asks for a pass, also of a hidden window, but never of a minimized one: some graphics drivers crash
-    /// when it is painted. It closes without a pass, and is restored first when the quit needs one.
+    /// asks for a pass, also of a hidden window, but not of one the system reports as minimized: some
+    /// graphics drivers crash when it is painted. It closes without a pass, and is restored first when
+    /// the quit needs one.
     pub fn go_on_quitting(&mut self, ctx: &Context) {
         let Some(quit) = &mut self.quits else { return };
         let passes = ctx.cumulative_frame_nr_for(ViewportId::ROOT);
@@ -328,18 +329,21 @@ impl Tray {
             self.gave_up_after = Some(passes);
             return;
         }
-        let (minimized, others, asked) = ctx.input(|input| {
+        let (minimized, hidden, others, asked) = ctx.input(|input| {
             let window = input.viewport();
-            (window.minimized == Some(true), input.raw.viewports.len() > 1, window.close_requested())
+            (window.minimized == Some(true), window.visible() == Some(false), input.raw.viewports.len() > 1, window.close_requested())
         });
         // The runtime still holds the close of a quit given up before, and lets another one through
         // without asking the app, so nothing would be saved.
         let held = self.gave_up_after == Some(passes);
-        if !minimized {
-            ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::RequestPaintWhileHidden);
-        } else if others || held {
+        if minimized {
             // The runtime restores the window itself for typed text.
-            ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Minimized(false));
+            if others || held {
+                ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Minimized(false));
+            }
+        } else if hidden {
+            // Not of a window that shows: the request would outlive its being minimized before the next frame.
+            ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::RequestPaintWhileHidden);
         }
         ctx.request_repaint_of(ViewportId::ROOT);
         let waits = held || (others && self.frames <= quit.waits_until);
