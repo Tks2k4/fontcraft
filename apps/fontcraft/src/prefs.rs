@@ -866,7 +866,7 @@ fn place_of(resolved: Resolved, data: Option<PathBuf>, cache: Option<PathBuf>) -
 /// A folder for this user in one for this computer. Fonts are activated for one user of one
 /// computer, so a portable copy carried to another one starts there with none, and still knows its
 /// own when it is back.
-fn this_account() -> PathBuf {
+pub(crate) fn this_account() -> PathBuf {
     account_of(|name| std::env::var(name).ok())
 }
 

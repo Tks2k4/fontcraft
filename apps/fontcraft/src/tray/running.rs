@@ -1,7 +1,8 @@
 //! One FontCraft at a time while it closes to the tray: a second start asks the first to show its
 //! window, and ends. The first listens on a port of this computer only, and leaves the port and a
 //! word of its own in a file in the library's data folder, so a portable copy or a test profile
-//! finds only itself. All another program could do with them is show the window.
+//! finds only itself, and a portable copy only its own user's. All another program could do with
+//! them is show the window.
 
 use std::hash::{BuildHasher as _, RandomState};
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -19,6 +20,16 @@ const WAIT: Duration = Duration::from_millis(500);
 /// The longest line either side reads.
 const LINE: u64 = 128;
 
+/// Where the file is. Several users can share a portable copy's data, and the window of one can't be
+/// shown to another, so each has a folder of their own there.
+fn folder(place: DataPlace) -> Option<PathBuf> {
+    match place {
+        DataPlace::At { library, portable: Some(_), .. } => Some(library.join("starts").join(prefs::this_account())),
+        DataPlace::At { library, portable: None, .. } => Some(library),
+        DataPlace::Nowhere => None,
+    }
+}
+
 /// The running app's side, until it is dropped.
 pub struct Running {
     file: PathBuf,
@@ -29,8 +40,7 @@ pub struct Running {
 impl Running {
     /// Listens for other starts. `None` when it can't, and then a second start opens a window of its own.
     pub fn start(ask: Ask) -> Option<Self> {
-        let DataPlace::At { library, .. } = prefs::data_place() else { return None };
-        Running::start_in(&library, ask).map_err(|e| log::warn!("another start of FontCraft won't find this one: {e}")).ok()
+        Running::start_in(&folder(prefs::data_place())?, ask).map_err(|e| log::warn!("another start of FontCraft won't find this one: {e}")).ok()
     }
 
     fn start_in(dir: &Path, ask: Ask) -> std::io::Result<Self> {
@@ -115,8 +125,7 @@ fn say(said: &str, what: &str) -> bool {
 /// Whether a FontCraft that closes to the tray runs already, which this start then leaves the work to.
 /// It shows its window, unless this start would have opened none (`quiet`).
 pub fn hand_over(quiet: bool) -> bool {
-    let DataPlace::At { library, .. } = prefs::data_place() else { return false };
-    hand_over_in(&library, quiet)
+    folder(prefs::data_place()).is_some_and(|dir| hand_over_in(&dir, quiet))
 }
 
 fn hand_over_in(dir: &Path, quiet: bool) -> bool {
