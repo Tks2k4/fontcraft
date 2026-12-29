@@ -689,7 +689,9 @@ impl Library {
     pub(crate) fn working(&self) -> bool {
         let reading = self.service.rescanning() || self.service.status().progress.is_some();
         let files = self.exports.busy() || self.printing.busy() || self.import.busy(reading) || self.trash.busy();
-        files || self.duplicates.busy() || self.caches.busy() || self.activation.working() || self.fonts_busy
+        // An import that ends late in a pass leaves its follow-up actions for the next one.
+        let queued = !self.actions.is_empty();
+        queued || files || self.duplicates.busy() || self.caches.busy() || self.activation.working() || self.fonts_busy
     }
 
     /// Carries out what the sidebar and the body asked for this pass, with the Host's file
