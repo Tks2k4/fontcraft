@@ -1981,3 +1981,22 @@ fn web_fonts_without_names_are_activated_under_their_file_name() {
     run(&service, Request::Activate(vec![a, b]));
     assert!(copies() == first, "the same plain fonts again");
 }
+
+/// On a disk that ignores case, a web font renamed only in case would otherwise have its new
+/// plain font in the old one's place, and lose it when the old one is discarded.
+#[test]
+fn web_fonts_whose_names_differ_only_in_case_have_their_plain_fonts_in_different_folders() {
+    let folder = |name: &str| {
+        let setup = Setup::new("svc-woff-case");
+        let entry = setup.font(name, &woff(HACK_REGULAR));
+        let face = entry.faces[0].id;
+        let os = Arc::new(Fake::default());
+        let service = setup.start(vec![entry], &os);
+        run(&service, Request::Activate(vec![face]));
+        let registered = os.registered();
+        let [plain] = &registered.iter().collect::<Vec<_>>()[..] else { panic!("one font is registered: {registered:?}") };
+        plain.file().parent().unwrap().file_name().unwrap().to_owned()
+    };
+    assert_ne!(folder("hack.woff"), folder("Hack.woff"));
+    assert_eq!(folder("Hack.woff"), folder("Hack.woff"), "the same font has the same folder each time");
+}
