@@ -65,7 +65,7 @@ Maintained by the `craft-app-team` maintainers in [`storytold`](https://github.c
 **FontCraft** (`storytold/fontcraft`) is the cross-platform font manager for the Craft applications, written in Rust.
 
 - **Published application builds:** macOS, Windows, Linux and FreeBSD
-- **Command-line and automation interface:** FontCraft ships no `fontcraft-cli`, so the headless workaround above does not apply here. `fontcraft --deactivate-all` deactivates the fonts the app activated without opening a window; it is meant for uninstallers and covers no other headless task.
+- **Command-line and automation interface:** FontCraft ships no `fontcraft-cli`, so the headless workaround above does not apply here. `fontcraft --deactivate-all` deactivates the fonts the app activated without opening a window; close FontCraft first, because it fails while the app is running. It is meant for uninstallers and covers no other headless task.
 - **Application-specific status:** Screen-reader and keyboard coverage of the font lists and previews has not been comprehensively verified.
 - **Report an accessibility barrier:** [Open an issue in `storytold/fontcraft`](https://github.com/storytold/fontcraft/issues/new)
 - **Tracked accessibility issues:** [Open issues labelled `accessibility` in `storytold/fontcraft`](https://github.com/storytold/fontcraft/issues?q=is%3Aissue+state%3Aopen+label%3Aaccessibility)
