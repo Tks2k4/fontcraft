@@ -205,7 +205,9 @@ the fallback), and each is checked against the index's size and sha256 before it
 A font preview service draws samples of fonts you haven't installed. The app uses the suite's font
 mirror, `https://fonts.artcraft.build`, unless `CRAFT_FONT_PREVIEW_URL=https://…` or the setting in
 a Craft app names another service. The app fetches small preview subsets of the fonts on screen
-without asking, unless the suite's font store settings turn previews off.
+without asking, unless the suite's font store settings turn previews off. When the sample text you
+typed or chose needs characters those subsets lack, the request names the characters of that text,
+each once and in code order, not the text itself.
 
 ## Building
 

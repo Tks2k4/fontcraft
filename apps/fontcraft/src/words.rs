@@ -738,7 +738,7 @@ craft::ui::words! {
         online_downloads_help: "fontLibrary.onlineDownloadsHelp" = "Every Craft app shares this setting. Installing fonts from Google Fonts, Noto and Craft Fonts needs it.";
         online_downloads_help_own: "fontLibrary.onlineDownloadsHelpOwn" = "This copy of FontCraft keeps the setting in its own folder. Installing fonts from Google Fonts, Noto and Craft Fonts needs it.";
         online_previews: "fontLibrary.onlinePreviews" = "Show font previews";
-        online_previews_help: "fontLibrary.onlinePreviewsHelp" = "Fonts you haven't installed show a sample from the font preview server.";
+        online_previews_help: "fontLibrary.onlinePreviewsHelp" = "Fonts you haven't installed show a sample from the font preview server. To show your own sample text in them, FontCraft can send the server the characters in that text.";
         online_advanced: "fontLibrary.onlineAdvanced" = "Advanced";
         online_server: "fontLibrary.onlineServer" = "Font preview server";
         online_server_help: "fontLibrary.onlineServerHelp" = "Leave it empty to use the suite's server. Previews come from this server, and installs try it first.";
